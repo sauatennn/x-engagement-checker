@@ -1,0 +1,1148 @@
+// X Engagement Checker — Creators: @NewsTeleC & Claude (Anthropic)
+(() => {
+  try { if (window.__xecCleanup) window.__xecCleanup(); } catch (e) {}
+
+  const RESERVED = new Set(['home','i','explore','search','notifications','messages','settings','compose','intent','share','hashtag','login','signup','tos','privacy','following','followers','bookmarks','lists','communities','premium','jobs']);
+  const XEC_VERSION = '3.11.1';
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const getStore = keys => new Promise(r => chrome.storage.local.get(keys, r));
+  const setStore = o => new Promise(r => chrome.storage.local.set(o, r));
+
+  async function waitFor(fn, timeout = 15000, step = 250) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout) {
+      try { const v = fn(); if (v) return v; } catch (e) {}
+      await sleep(step);
+    }
+    return null;
+  }
+
+  function handleOf(article) {
+    const box = article.querySelector('[data-testid="User-Name"]');
+    if (!box) return null;
+    const t = (box.innerText || '').match(/@([A-Za-z0-9_]{1,15})/);
+    return t ? t[1] : null;
+  }
+
+  // =====================================================================
+  //  بخش ۱: اسکن کامنت‌ها
+  // =====================================================================
+  let scanning = false, scanPath = '', targetId = '', sessionId = '';
+  let lastDebug = '';
+
+  function scan() {
+    const onStatus = location.pathname.includes('/status/');
+    const arts = document.querySelectorAll('article[data-testid="tweet"]');
+    const found = [];
+    const samples = [];
+    arts.forEach((a, idx) => {
+      const box = a.querySelector('[data-testid="User-Name"]');
+      let picked = null, via = '';
+      const hrefs = [];
+      let boxText = '';
+      if (box) {
+        boxText = (box.innerText || '').replace(/\s+/g, ' ').slice(0, 80);
+        box.querySelectorAll('a').forEach(l => hrefs.push(l.getAttribute('href')));
+        const t = boxText.match(/@([A-Za-z0-9_]{1,15})/);
+        if (t && !RESERVED.has(t[1].toLowerCase())) { picked = t[1]; via = 'text'; }
+        if (!picked) {
+          for (const h of hrefs) {
+            const mm = (h || '').match(/^(?:https?:\/\/(?:x|twitter)\.com)?\/([A-Za-z0-9_]{1,15})\/?$/);
+            if (mm && !RESERVED.has(mm[1].toLowerCase())) { picked = mm[1]; via = 'href'; break; }
+          }
+        }
+      }
+      const full = a.innerText || '';
+      // تبلیغ (Ad / Promoted) در بالای پست
+      const ad = /(^|\n)\s*(Ad|Promoted|Sponsored|تبلیغ|تبلیغات)\s*(\n|$)/i.test(full.slice(0, 700));
+      // تصویر، ویدیو، GIF، کارت‌های تصویری و ویدیوی Load video
+      const img = !!a.querySelector('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], video, [data-testid^="card.layout"], [data-testid="card.wrapper"], img[src*="twimg.com/media"], img[src*="video_thumb"], img[src*="card_img"]')
+        || /Load video/i.test(full);
+      if (!picked) {
+        for (const l of a.querySelectorAll('a[href^="/"]')) {
+          const mm = (l.getAttribute('href') || '').match(/^\/([A-Za-z0-9_]{1,15})$/);
+          if (mm && !RESERVED.has(mm[1].toLowerCase())) { picked = mm[1]; via = 'fallback'; break; }
+        }
+      }
+      const tm = a.querySelector('time');
+      const ts = tm ? Date.parse(tm.getAttribute('datetime')) : NaN;
+      const tlink = tm && tm.closest('a');
+      const cm = tlink && (tlink.getAttribute('href') || '').match(/\/status\/(\d+)/);
+      const cid = cm ? cm[1] : '';
+      if (picked && onStatus) found.push({ name: picked, img, ad, ts, cid });
+      if (idx < 12) samples.push({ i: idx, hasBox: !!box, boxText, hrefs: hrefs.slice(0, 4), picked, via, img, ad });
+    });
+
+    const dbg = { url: location.href, onStatus, scanning, articles: arts.length, time: new Date().toISOString(), samples };
+    const dbgStr = JSON.stringify(dbg.samples) + dbg.articles + dbg.url + scanning;
+    if (dbgStr !== lastDebug) {
+      lastDebug = dbgStr;
+      try { chrome.storage.local.set({ xec_debug: dbg }); } catch (e) {}
+    }
+
+    if (!scanning) return;
+    if (location.pathname !== scanPath || !location.pathname.includes('/status/' + targetId)) { stopScroll(true); return; }
+    if (found.length) commit(found);
+  }
+
+  // هر یوزرنیم فقط یک بار شمرده می‌شود. اگر یوزر در لیست «ارگانیک» باشد،
+  // کامنتش برای این پست به‌عنوان «تعامل او با من» ثبت می‌شود.
+  let busy = false, pending = [];
+  function commit(items) {
+    if (busy) { pending.push(...items); return; }
+    busy = true;
+    const org = sessionId === '__org';
+    const metaKey = `xs_${sessionId}_meta`, seenKey = `xs_${sessionId}_seen`;
+    const keys = ['xec_org_meta', 'xec_org_in', 'xec_org_cids'].concat(org ? [] : [metaKey, seenKey]);
+    try {
+      chrome.storage.local.get(keys, r => {
+        if (!scanning) { busy = false; return; } // بعد از توقف چیزی ذخیره نمی‌شود
+        const om = r.xec_org_meta || { users: {}, me: '' };
+        const inb = r.xec_org_in || {};
+        const cids = r.xec_org_cids || {}; // شناسه کامنت‌های هر کاربر زیر پست‌های من
+        let seen = {}, meL = '', round = 1, chS = false, chI = false, chC = false;
+        if (org) {
+          meL = (om.me || '').toLowerCase();
+        } else {
+          const meta = r[metaKey];
+          if (!meta) { busy = false; stopScroll(true); return; } // نشست حذف شده
+          seen = r[seenKey] || {};
+          meL = (meta.me || '').toLowerCase();
+          round = (meta.round && meta.round.n) || 1;
+        }
+        items.forEach(it => {
+          const k = it.name.toLowerCase();
+          if (k === meL) return;
+          if (!org) { // اسکن پوشه ارگانیک هرگز کاربر جدید ثبت نمی‌کند؛ فقط نشست‌های غیرارگانیک «دیده‌شده‌ها» را می‌سازند
+            let cur = seen[k];
+            if (typeof cur === 'string') { cur = seen[k] = { name: cur, round: 1, img: false }; chS = true; }
+            if (!cur) { seen[k] = { name: it.name, round, img: !!it.img, ad: !!it.ad }; chS = true; }
+            else {
+              if (it.img && !cur.img) { cur.img = true; chS = true; }
+              if (it.ad && !cur.ad) { cur.ad = true; chS = true; }
+            }
+          }
+          if (om.users && om.users[k] && !it.ad) {
+            inb[k] = inb[k] || {};
+            if (!inb[k][targetId]) { inb[k][targetId] = isFinite(it.ts) ? it.ts : Date.now(); chI = true; }
+            if (it.cid) {
+              cids[k] = cids[k] || {};
+              if (!cids[k][it.cid]) { cids[k][it.cid] = isFinite(it.ts) ? it.ts : Date.now(); chC = true; }
+            }
+          }
+        });
+        const upd = {};
+        if (chS) upd[seenKey] = seen;
+        if (chI) upd.xec_org_in = inb;
+        if (chC) upd.xec_org_cids = cids;
+        const done = () => {
+          busy = false;
+          if (pending.length) { const p = pending; pending = []; commit(p); }
+        };
+        if (Object.keys(upd).length) chrome.storage.local.set(upd, done); else done();
+      });
+    } catch (e) { busy = false; }
+  }
+
+  // ----- auto scroll -----
+  let timer = null;
+  function stopScroll(notify) {
+    scanning = false;
+    pending = [];
+    if (timer) { clearInterval(timer); timer = null; }
+    if (notify) { try { chrome.runtime.sendMessage({ type: 'scrollStopped' }, () => void chrome.runtime.lastError); } catch (e) {} }
+  }
+  // دکمه‌های «Show probable spam» / «Show more replies» / «Show additional replies» را (چند بار) می‌زند
+  const EXPAND_RE = /(show\s+probable\s+spam|probable\s+spam|more\s+replies|additional\s+replies|هرزنامه|پاسخ‌های\s*(بیشتر|دیگر))/i;
+  const clickedAt = new WeakMap();
+  function expandMore() {
+    const root = document.querySelector('[data-testid="primaryColumn"]') || document;
+    let n = 0;
+    root.querySelectorAll('[role="button"], button').forEach(b => {
+      const t = (b.innerText || b.textContent || '').trim();
+      if (!t || t.length > 120 || !EXPAND_RE.test(t)) return;
+      const last = clickedAt.get(b) || 0;
+      if (Date.now() - last < 3000) return; // اگر هنوز همان دکمه هست، بعد از ۳ ثانیه دوباره
+      clickedAt.set(b, Date.now());
+      try { b.click(); n++; } catch (e) {}
+    });
+    return n > 0;
+  }
+
+  function startScroll(speed) {
+    stopScroll(false);
+    scanning = true;
+    scanPath = location.pathname;
+    let stuck = 0, lastY = -1, tick = 0;
+    timer = setInterval(() => {
+      const el = document.scrollingElement || document.documentElement;
+      el.scrollTop += speed / 10;
+      scan();
+      const y = el.scrollTop;
+      stuck = (y === lastY) ? stuck + 1 : 0;
+      lastY = y;
+      tick++;
+      // کامنت‌های مخفی (اسپم احتمالی و ...) باز شوند؛ بعد از هر کلیک کمی صبر می‌کنیم تا بارگذاری شود
+      if ((stuck >= 6 && stuck % 6 === 0) || tick % 15 === 0) {
+        if (expandMore()) stuck = -20;
+      }
+      if (stuck > 40) stopScroll(true); // ~4s without movement = end of page
+    }, 100);
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+    if (msg.type === 'startScroll') {
+      if (msg.targetId) targetId = String(msg.targetId);
+      if (msg.mode === 'org') {
+        // اسکن «ارگانیک» فقط روی پست‌های خودم
+        const owner = (location.pathname.split('/')[1] || '').toLowerCase();
+        if (!msg.me || owner !== String(msg.me).toLowerCase()) { reply({ ok: false, error: 'not_mine' }); return; }
+        sessionId = '__org';
+      } else if (msg.sessionId) sessionId = String(msg.sessionId);
+      if (!targetId || !location.pathname.includes('/status/' + targetId)) { reply({ ok: false, error: 'wrong_post' }); return; }
+      if (msg.fromTop) { (document.scrollingElement || document.documentElement).scrollTop = 0; }
+      startScroll(msg.speed || 360);
+      reply({ ok: true });
+    }
+    else if (msg.type === 'credit') { showBox({ title: 'خطا', fa: msg.text || 'خالقان این اکستنشن: @NewsTeleC و Claude (Anthropic)', warn: true }); reply({ ok: true }); }
+    else if (msg.type === 'stopScroll') { stopScroll(false); reply({ ok: true }); }
+    else if (msg.type === 'setSpeed') { if (timer) startScroll(msg.speed); reply({ ok: true }); }
+    else if (msg.type === 'ping') reply({ scrolling: !!timer, sessionId: timer ? sessionId : '', version: XEC_VERSION });
+  });
+
+  let t = null;
+  const schedule = () => { clearTimeout(t); t = setTimeout(scan, 250); };
+  const mo = new MutationObserver(schedule);
+  mo.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('scroll', schedule, { passive: true });
+  // وقتی خودم (دستی) پروفایل یکی از کاربران لیست را باز می‌کنم، اعدادش (اگر قدیمی‌تر از یک هفته است) ثبت می‌شود
+  let statsPath = '';
+  const statsTimer = setInterval(() => {
+    if (window.__xecFlowBusy) return;
+    const p = location.pathname;
+    if (p === statsPath) return;
+    statsPath = p;
+    const m = p.match(/^\/([A-Za-z0-9_]{1,15})\/?$/);
+    if (m && !RESERVED.has(m[1].toLowerCase())) {
+      const user = m[1], here = p;
+      captureStatsEarly(user, 10000, false, () => location.pathname !== here || window.__xecFlowBusy).catch(() => {});
+    }
+  }, 1500);
+  window.__xecCleanup = () => { stopScroll(false); mo.disconnect(); window.removeEventListener('scroll', schedule); clearInterval(statsTimer); };
+  scan();
+
+  // =====================================================================
+  //  بخش ۲: ساخت ریپلای (پاسخ) با Gemini
+  // =====================================================================
+  // ---- وقتی کاربر روی کادر «ریپلای فارسی من» کلیک می‌کند: جایگذاری خودکار و شمارش ثانیه‌ی پنل متوقف می‌شود ----
+  let typingFlag = false;
+  let userWaiter = null; // فلو منتظر تمام شدن کار کاربر است
+  let typingTs = 0;
+  function setTyping(on) {
+    typingFlag = on;
+    window.__xecTyping = on;
+    typingTs = on ? Date.now() : 0;
+    try {
+      if (on) chrome.storage.local.set({ xec_typing: { ts: typingTs } });
+      else chrome.storage.local.remove('xec_typing');
+    } catch (e) {}
+  }
+  function userFinish(info) { if (userWaiter) { const w = userWaiter; userWaiter = null; w(info); } }
+  function waitUserFinish() {
+    return new Promise(res => {
+      userWaiter = res;
+      setTimeout(() => { if (userWaiter === res) { userWaiter = null; setTyping(false); res({ placed: false, resume: false, timeout: true }); } }, 10 * 60 * 1000);
+    });
+  }
+  // نتیجه‌ی openReplyComposer را (در صورت «typing») بعد از تمام شدن کار کاربر نهایی می‌کند
+  async function resolveFilled(filled, quote) {
+    if (filled !== 'typing') return { filled: !!filled, byUser: false, closed: false };
+    const u = await waitUserFinish();
+    if (u.placed) return { filled: true, byUser: true, closed: false };
+    if (u.resume) { const r = await pasteIntoComposer(quote); return { filled: !!(r && r.placed), byUser: false, closed: false }; }
+    return { filled: false, byUser: false, closed: true };
+  }
+
+  // ---- کمک‌ها: Gemini، نتیجه‌ی ریپلای، جایگذاری در کادر ----
+  const getGemCfg = async () => (await getStore('xec_gemini')).xec_gemini || {};
+  async function askTask(kind, text) { // خلاصه / ترجمه / تبدیل فارسی به انگلیسیِ اصلاح‌شده
+    const cfg = await getGemCfg();
+    if (!cfg.key) return { error: 'کلید Gemini وارد نشده است (کشوی بالای پنل).' };
+    return new Promise(r => chrome.runtime.sendMessage({ type: 'gemini_task', key: cfg.key, model: cfg.model, kind, text, rules: cfg.rules },
+      x => { void chrome.runtime.lastError; r(x || { error: 'پاسخی از Gemini دریافت نشد.' }); }));
+  }
+  async function pushRaw(entry) { // نتیجه برای پنل (مثلاً «ریپلای برای این تویت گذاشته شد»)
+    try {
+      const r = await getStore('xec_outcomes');
+      const l = r.xec_outcomes || [];
+      l.push(Object.assign({ ts: Date.now() }, entry));
+      await setStore({ xec_outcomes: l.slice(-100) });
+    } catch (e) {}
+  }
+  // متن را فقط یک بار در کادر ریپلای می‌گذارد (اگر متنی از قبل بود، جایگزین می‌شود)
+  async function pasteIntoComposer(text) {
+    const tb = await waitFor(() => document.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"]') || document.querySelector('[data-testid="tweetTextarea_0"]'), 6000, 200);
+    if (!tb) return { placed: false, clean: false };
+    const ed = tb.querySelector('[role="textbox"], [contenteditable="true"]') || tb;
+    const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+    ed.focus();
+    await sleep(200);
+    if (norm(ed.innerText).length) {
+      try { document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); } catch (e) {}
+      await sleep(250);
+    }
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await sleep(700);
+    const cur = norm(ed.innerText);
+    return { placed: cur.includes(norm(text).slice(0, 10)), clean: cur === norm(text) }; // clean=false یعنی متن قبلی هم در کادر مانده
+  }
+
+  // کادر گوشه‌ی چپ پایین: خلاصه فارسی تویت، ترجمه ریپلای، و جای نوشتن ریپلای فارسی من
+  function showBox({ title, summary, summaryLabel, fa, quote, warn, note, compose }) {
+    const old = document.getElementById('xec-flow-box');
+    if (old) old.remove();
+    const host = document.createElement('div');
+    host.id = 'xec-flow-box';
+    host.style.cssText = 'all:initial;position:fixed;left:16px;bottom:16px;z-index:2147483647;';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>
+        *{box-sizing:border-box;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
+        .b{width:350px;max-height:72vh;overflow:auto;background:#15202b;color:#e7e9ea;border:1px solid #38444d;border-radius:12px;padding:12px;box-shadow:0 6px 24px rgba(0,0,0,.6);direction:rtl}
+        .b.w{border-color:#e0245e}
+        h4{margin:0 0 8px;font-size:13px;color:#8ecdf8}
+        .w h4{color:#ff8a8a}
+        .lab{font-size:11px;color:#71808c;margin:8px 0 2px}
+        .sum{font-size:13px;line-height:1.8;white-space:pre-wrap;color:#cfd9de;background:#0f1923;border-radius:8px;padding:6px 8px}
+        .fa{font-size:14px;line-height:1.9;white-space:pre-wrap}
+        .q{margin-top:8px;font-size:12px;color:#aab8c2;direction:ltr;text-align:left;white-space:pre-wrap;border-top:1px solid #38444d;padding-top:6px}
+        .n{margin-top:6px;font-size:12px;color:#ffb86b}
+        .cmp{margin-top:10px;border-top:1px solid #38444d;padding-top:8px}
+        textarea{width:100%;height:64px;resize:vertical;background:#0f1923;color:#e7e9ea;border:1px solid #38444d;border-radius:6px;padding:6px;font-size:13px;direction:rtl}
+        .st{margin-top:4px;font-size:11px;color:#7ee787}
+        .r{display:flex;gap:6px;margin-top:10px}
+        button{flex:1;border:none;border-radius:6px;padding:7px;color:#fff;background:#1d7ab8;cursor:pointer;font-size:12px}
+        button.g{background:#38444d}
+        button.go{margin-top:6px;width:100%;background:#1f8a4c}
+      </style>
+      <div class="b ${warn ? 'w' : ''}">
+        <h4></h4>
+        <div class="lab slab">خلاصه تویت</div><div class="sum"></div>
+        <div class="lab flab">ترجمه فارسی</div><div class="fa"></div>
+        <div class="q"></div><div class="n"></div>
+        <div class="cmp">
+          <div class="lab" style="margin-top:0">ریپلای من (فارسی): فقط همین متن به انگلیسی و تا حد امکان شبیه نوشته‌ی خودت ترجمه و از نظر قواعد اصلاح می‌شود؛ همه حروف کوچک، بدون خط تیره و هیچ علامتی (فقط برای جمله‌های سوالی علامت سوال مجاز است). خطاب عمومی با کلمه‌ی کامل friend می‌آید، ولی اسم یا واژه‌ای که خودت نوشته‌ای (داداش، خانم، عزیزم ...) همان می‌ماند. با کلیک روی این کادر، جایگذاری خودکار و شمارش ثانیه متوقف می‌شود.</div>
+          <textarea placeholder="ریپلایت را به فارسی بنویس..."></textarea>
+          <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
+          <div class="st"></div>
+        </div>
+        <div class="r"><button class="ok">OK</button><button class="cp g">کپی متن</button></div>
+      </div>`;
+    const $q = s => root.querySelector(s);
+    $q('h4').textContent = title || '';
+    if (summary) { $q('.sum').textContent = summary; if (summaryLabel) $q('.slab').textContent = summaryLabel; } else { $q('.slab').remove(); $q('.sum').remove(); }
+    if (fa) $q('.fa').textContent = fa; else { $q('.flab').remove(); $q('.fa').remove(); }
+    const qEl = $q('.q');
+    let curQuote = quote || '';
+    if (curQuote) qEl.textContent = curQuote; else qEl.style.display = 'none';
+    const nEl = $q('.n');
+    if (note) nEl.textContent = note; else nEl.remove();
+    if (!compose) $q('.cmp').remove();
+    $q('.ok').onclick = () => { if (compose) { setTyping(false); userFinish({ placed: false, resume: false }); } host.remove(); };
+    const cp = $q('.cp');
+    cp.onclick = () => { if (curQuote) navigator.clipboard.writeText(curQuote).then(() => { cp.textContent = 'کپی شد ✓'; }); };
+    if (compose) {
+      const ta = $q('textarea'), st = $q('.st'), go = $q('.go');
+      let working = false, lastPing = 0;
+      // کلیک روی این کادر = جایگذاری خودکار و شمارش ثانیه‌ی پنل متوقف می‌شود تا ریپلایت را بنویسی
+      ta.addEventListener('focus', () => { setTyping(true); st.style.color = '#ffb86b'; st.textContent = 'جایگذاری خودکار و شمارش ثانیه متوقف شد؛ بنویس و دکمه‌ی سبز را بزن.'; });
+      ta.addEventListener('input', () => { if (Date.now() - lastPing > 20000) { lastPing = Date.now(); try { chrome.storage.local.set({ xec_typing: { ts: lastPing } }); } catch (e) {} } });
+      ta.addEventListener('blur', () => {
+        if (!ta.value.trim() && !working && typingFlag) { setTyping(false); st.textContent = ''; userFinish({ placed: false, resume: true }); }
+      });
+      go.onclick = async () => {
+        working = true;
+        const txt = ta.value.trim();
+        if (!txt) { working = false; st.style.color = '#ffb86b'; st.textContent = 'اول ریپلایت را بنویس.'; return; }
+        st.style.color = '#aab8c2'; st.textContent = 'در حال ترجمه و اصلاح...';
+        const res = await askTask('polish', txt);
+        if (res.error || !res.en) { working = false; st.style.color = '#ff8a8a'; st.textContent = 'خطا: ' + (res.error || 'پاسخ خالی بود'); return; }
+        curQuote = res.en; qEl.style.display = ''; qEl.textContent = res.en; cp.textContent = 'کپی متن';
+        st.textContent = 'در حال جایگذاری...';
+        const pr = await pasteIntoComposer(res.en);
+        if (pr.placed) {
+          if (pr.clean) { st.style.color = '#7ee787'; st.textContent = 'در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.'; }
+          else { st.style.color = '#ffb86b'; st.textContent = 'گذاشته شد، ولی متن قبلی هم در کادر مانده؛ قبل از ارسال آن را پاک کن.'; }
+          if (compose.tid) await pushRaw({ type: 'replied', tid: compose.tid });
+          working = false; setTyping(false); userFinish({ placed: true, resume: false });
+        } else {
+          working = false; st.style.color = '#ffb86b'; st.textContent = 'ترجمه شد ولی کادر ریپلای پیدا نشد؛ از «کپی متن» استفاده کن.'; }
+      };
+    }
+    document.documentElement.appendChild(host);
+  }
+
+  // هر تب فلو (جریان کار) مخصوص خودش را دارد: xec_flow_<tabId>
+  let FK = '';
+  const flowSet = f => setStore({ [FK]: f });
+  async function log(msg) { // گزارش مراحل برای عیب‌یابی
+    try {
+      const r = await getStore('xec_flowlog');
+      const l = r.xec_flowlog || [];
+      l.push(new Date().toISOString().slice(11, 19) + ' [' + (FK || '-') + '] ' + msg);
+      await setStore({ xec_flowlog: l.slice(-40) });
+    } catch (e) {}
+  }
+  // نتیجه‌ی هر فلو؛ برای کلیک‌های دستی، پنل بعداً از xec_outcomes می‌خواند (فلوهای خودکار را خود پنل مدیریت می‌کند)
+  async function pushOutcome(f, type, result) {
+    if (f.auto) return;
+    if (f.quote === false && type !== 'followed') return;
+    try {
+      const r = await getStore('xec_outcomes');
+      const l = r.xec_outcomes || [];
+      l.push({ user: f.user || '', type, tid: f.tid || '', url: f.url || '', folder: f.folder || '', reason: (result && result.reason) || '', ts: Date.now() });
+      await setStore({ xec_outcomes: l.slice(-100) });
+    } catch (e) {}
+  }
+  async function finishFlow(f, result) {
+    await flowSet(Object.assign({}, f, { step: 'done', result }));
+    if (result && result.type) await pushOutcome(f, result.type, result);
+  }
+
+  // type: 'dup' = همه تویت‌ها قبلاً لایک/کامنت شده‌اند | 'fail' = هر خطای دیگر | 'link_fail' = خطا در پوشه غیرارگانیک (لینک‌ها)
+  async function failFlow(f, msg, type) {
+    const t = type || (f.kind === 'link' ? 'link_fail' : 'fail');
+    try { await finishFlow(f, { ok: false, type: t, reason: msg }); } catch (e) {}
+    // در پوشه لینک‌ها، حتی با خطا می‌توانی ریپلای فارسی خودت را بنویسی و جایگذاری کنی
+    showBox({ title: 'ریپلای ساخته نشد', fa: msg, warn: true, compose: f.kind === 'link' ? { tid: f.tid } : null });
+  }
+
+  async function runFlow() {
+    if (window.__xecFlowBusy) return;
+    window.__xecFlowBusy = true;
+    try {
+      const who = await new Promise(r => chrome.runtime.sendMessage({ type: 'whoami' }, res => { void chrome.runtime.lastError; r(res); }));
+      if (!who || who.tabId == null) return;
+      FK = 'xec_flow_' + who.tabId;
+      let f = (await getStore(FK))[FK];
+      if (!f) { await sleep(1500); f = (await getStore(FK))[FK]; }
+      await log(f ? 'flow step=' + f.step + ' user=' + f.user + ' quote=' + f.quote : 'no flow record for this tab');
+      if (!f || f.step === 'done' || Date.now() - f.ts > 5 * 60 * 1000) return;
+      if (f.step === 'profile') await flowProfile(f);
+      else if (f.step === 'tweet') await flowTweet(f);
+      else if (f.step === 'link') await flowLink(f);
+    } catch (e) {
+      showBox({ title: 'خطا', fa: String((e && e.message) || e), warn: true });
+    } finally { window.__xecFlowBusy = false; }
+  }
+
+  // مرحله ۱: در پروفایل، از ۲ تویت اول (خود کاربر) آن‌هایی که لایک نشده‌اند را به ترتیب تازگی نگه دار
+  // آیا می‌شود برای این تویت ریپلای گذاشت؟ (بعضی تویت‌ها «محدود به افراد خاص» هستند)
+  function replyBlocked(art, focalPage) {
+    const btn = art.querySelector('[data-testid="reply"]');
+    if (btn && (btn.getAttribute('aria-disabled') === 'true' || btn.disabled === true)) return 'دکمه ریپلای غیرفعال است';
+    if (focalPage) { // در صفحه خودِ تویت، به‌جای کادر ریپلای عبارت «Who can reply?» دیده می‌شود
+      const col = document.querySelector('[data-testid="primaryColumn"]') || document.body;
+      if (/Who can reply\?|چه کسی می‌تواند پاسخ/i.test(col.innerText || '')) return 'فقط افراد خاصی می‌توانند پاسخ دهند (Who can reply?)';
+    }
+    return '';
+  }
+
+  // اواتار کاربر (فقط برای کاربران لیست ارگانیک) ذخیره می‌شود؛ در پوشه ارگانیک هر بار با اواتار فعلی مقایسه و در صورت تغییر به‌روز می‌شود
+  async function captureAvatar(user, maxWait, anyUser, refresh) {
+    const uL = user.toLowerCase();
+    const img = await waitFor(() => {
+      for (const el of document.querySelectorAll('[data-testid^="UserAvatar-Container-"]')) {
+        const id = (el.getAttribute('data-testid') || '').replace('UserAvatar-Container-', '').toLowerCase();
+        if (id === uL) { const im = el.querySelector('img'); if (im && /profile_images/.test(im.src)) return im; }
+      }
+      return null;
+    }, maxWait || 10000, 300);
+    if (!img) return;
+    const st = await getStore(['xec_avatars', 'xec_org_meta']);
+    const om = st.xec_org_meta || { users: {} };
+    if (!anyUser && (!om.users || !om.users[uL])) return;
+    const av = st.xec_avatars || {};
+    const nu = img.src.replace(/_(normal|bigger|200x200|400x400|x96)\./, '_bigger.');
+    if (av[uL] === nu) return; // بدون تغییر
+    if (av[uL] && !refresh) return; // پوشه‌هایی که refresh ندارند: فقط یک بار
+    av[uL] = nu; // اواتار جدید، یا اواتاری که کاربر عوض کرده (پوشه ارگانیک)
+    await setStore({ xec_avatars: av });
+  }
+
+  // ---- اعداد اکستنشن‌های دیگر روی پروفایل (فقط ۳ عدد، از هیچ جای دیگری خوانده نمی‌شود) ----
+  //  ۱) عدد چسبیده به اواتار (اسمارت فالوورهای Kaito)
+  //  ۲) و ۳) دو عدد چسبیده به یوزرنیم (Smartis)
+  // ترتیب ذخیره و نمایش: a (اواتار)، b[0] (چپ‌ترین عدد کنار یوزرنیم)، b[1] (عدد بعدی)
+  // هر بار که پروفایل یک کاربر باز می‌شود (کلیک روی یوزر یا باز کردن دستی)، اگر در این هفته (از شنبه) هنوز گرفته نشده باشد،
+  // اعدادش خوانده و ذخیره می‌شود؛ اگر عدد عوض شده باشد جایگزین می‌شود.
+  // اعداد همیشه بدون ویرگول و علامت جداکننده ذخیره می‌شوند (مثلاً 1,234 ← 1234 و 1.2K ← 1200).
+  const STATS_V = 5;
+  const STATS_RIGHT_FIRST = false; // false: چپ‌ترین عدد کنار یوزرنیم اول (100 · 754)؛ true: راست‌ترین اول (754 · 100)
+  const NUM_RE = /^[0-9][0-9.,]*[KkMmBb]?$/;
+  const normNum = raw => {
+    const t = String(raw || '').replace(/[\s\u00a0\u202f\u066c]/g, '');
+    const m = t.match(/^([0-9][0-9.,]*?)([KkMmBb])$/);
+    if (m) {
+      const mult = { k: 1e3, m: 1e6, b: 1e9 }[m[2].toLowerCase()];
+      const n = parseFloat(m[1].replace(',', '.'));
+      return isFinite(n) ? String(Math.round(n * mult)) : '';
+    }
+    if (/^[0-9]{1,3}([.,][0-9]{3})+$/.test(t)) return t.replace(/[.,]/g, ''); // جداکننده‌ی هزارگان
+    if (/^[0-9]+$/.test(t)) return t;
+    if (/^[0-9]+[.,][0-9]+$/.test(t)) return t.replace(',', '.');
+    return '';
+  };
+  const weekStartTs = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 1) % 7)); return d.getTime(); }; // شروع هفته: شنبه
+  // نشان‌های اکستنشن‌های دیگر ممکن است کنار آیکن یا داخل Shadow DOM باشند؛ پس همه‌ی «متن‌ها» (حتی داخل Shadow) بررسی می‌شوند
+  // و جای هر عدد از روی موقعیت واقعی‌اش روی صفحه تعیین می‌شود (نه از روی ساختار HTML).
+  const shadowOf = el => { try { return (chrome.dom && chrome.dom.openOrClosedShadowRoot) ? chrome.dom.openOrClosedShadowRoot(el) : el.shadowRoot; } catch (e) { return el.shadowRoot || null; } };
+  function textNodesDeep(root, out) {
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) { if ((n.nodeValue || '').trim()) out.push(n); }
+    for (const el of root.querySelectorAll('*')) { const sr = shadowOf(el); if (sr) textNodesDeep(sr, out); }
+    return out;
+  }
+  const rectOfText = n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect(); };
+  const commonAncestor = (a, b) => { for (let n = a; n; n = n.parentElement) if (n.contains(b)) return n; return null; };
+  // متنی مثل «447» یا «× 447» (آیکن/علامت پیش از عدد مجاز است) → عدد تمیز؛ هر چیز دیگر → ''
+  const numFromText = t => {
+    const raw = String(t || '').replace(/[\s\u00a0]/g, '');
+    if (!raw || raw.length > 14 || raw[0] === '@') return ''; // یوزرنیمِ عددی (@12345) عدد نیست
+    const m = raw.match(/^[^0-9A-Za-z]*([0-9][0-9.,]*[KkMmBb]?)$/);
+    return m ? normNum(m[1]) : '';
+  };
+  const LAST_STATS_DBG = { s: '' };
+  function readProfileStats(user) {
+    const uL = user.toLowerCase();
+    const un = document.querySelector('[data-testid="UserName"]');
+    let av = null;
+    for (const el of document.querySelectorAll('[data-testid^="UserAvatar-Container-"]')) {
+      const id = (el.getAttribute('data-testid') || '').replace('UserAvatar-Container-', '').toLowerCase();
+      if (id === uL && !el.closest('article')) { av = el; break; } // اواتار بزرگ سربرگ پروفایل
+    }
+    const scope = (av && un && commonAncestor(av, un)) || (un && (un.closest('[data-testid="primaryColumn"]') || un.parentElement)) || (av && av.parentElement);
+    if (!scope) { LAST_STATS_DBG.s = 'scope=no'; return { a: '', b: [] }; }
+    const texts = textNodesDeep(scope, []);
+    const nums = [];
+    for (const n of texts) {
+      const v = numFromText(n.nodeValue);
+      if (!v) continue;
+      const r = rectOfText(n);
+      if (!r.width && !r.height) continue;
+      const host = n.parentNode;
+      nums.push({ v, r, cx: r.left + r.width / 2, cy: r.top + r.height / 2, inUn: !!(un && host && host.nodeType === 1 && un.contains(host)) });
+    }
+    // ---- عدد چسبیده به اواتار: وسط لبه‌ی پایین دایره‌ی اواتار ----
+    let a = '';
+    if (av) {
+      const ar = av.getBoundingClientRect();
+      const acx = ar.left + ar.width / 2;
+      let best = null;
+      for (const o of nums) {
+        if (o.inUn) continue;
+        if (o.cx < ar.left - 24 || o.cx > ar.right + 24) continue;
+        if (o.cy < ar.bottom - 50 || o.cy > ar.bottom + 22) continue;
+        if (!best || Math.abs(o.cx - acx) < Math.abs(best.cx - acx)) best = o;
+      }
+      if (best) a = best.v;
+    }
+    // ---- دو عدد بلافاصله کنار @handle (روی همان خط) ----
+    let b = [];
+    let hRect = null;
+    if (un) {
+      for (const n of texts) {
+        if ((n.nodeValue || '').trim().toLowerCase() !== '@' + uL) continue;
+        const host = n.parentNode;
+        if (!(host && host.nodeType === 1 && un.contains(host))) continue;
+        hRect = rectOfText(n); break;
+      }
+    }
+    if (hRect && (hRect.width || hRect.height)) {
+      const hc = hRect.top + hRect.height / 2, tol = Math.max(10, hRect.height * 0.8), GAP = 40;
+      const line = nums.filter(o => Math.abs(o.cy - hc) <= tol);
+      const chain = (list, key, from, dir) => { // از لبه‌ی handle شروع می‌کند و تا وقتی فاصله‌ی عددها کم است ادامه می‌دهد (حداکثر ۲ عدد)
+        const out = []; let edge = from;
+        for (const o of list) {
+          const gap = dir > 0 ? o.r.left - edge : edge - o.r.right;
+          if (gap > GAP) break;
+          out.push(o); edge = dir > 0 ? o.r.right : o.r.left;
+          if (out.length >= 2) break;
+        }
+        return out;
+      };
+      let ch = chain(line.filter(o => o.r.left >= hRect.right - 8).sort((p, q) => p.r.left - q.r.left), 'l', hRect.right, 1);
+      if (!ch.length) ch = chain(line.filter(o => o.r.right <= hRect.left + 8).sort((p, q) => q.r.right - p.r.right), 'r', hRect.left, -1); // صفحه‌ی راست‌به‌چپ
+      ch.sort((p, q) => STATS_RIGHT_FIRST ? q.cx - p.cx : p.cx - q.cx);
+      b = ch.map(o => o.v);
+    }
+    LAST_STATS_DBG.s = `scope=yes av=${av ? 'yes' : 'no'} un=${un ? 'yes' : 'no'} handle=${hRect ? 'yes' : 'no'} texts=${texts.length} nums=${nums.length}`;
+    return { a, b };
+  }
+  async function statsNeeded(user) {
+    const old = ((await getStore('xec_stats')).xec_stats || {})[user.toLowerCase()];
+    if (!old || old.v !== STATS_V) return true;           // نسخه‌ی قدیمی/اشتباه دوباره گرفته می‌شود (دفعه‌ی اول برای همه)
+    return !(old.ts >= weekStartTs());                    // از اول هر هفته (شنبه) یک بار
+  }
+  async function statsInList(user, anyUser) {
+    if (anyUser) return true;
+    const k = user.toLowerCase();
+    const st = await getStore(['xec_org_meta', 'xec_s_meta']);
+    return !!((st.xec_org_meta && st.xec_org_meta.users && st.xec_org_meta.users[k]) || (st.xec_s_meta && st.xec_s_meta.users && st.xec_s_meta.users[k]));
+  }
+  // تا maxMs منتظر می‌ماند؛ اگر هر ۳ عدد آمد همان لحظه تمام می‌شود، وگرنه ۵ ثانیه بعد از دیدن اولین عدد.
+  // عددی که دیده نشد، مقدار قبلی‌اش (اگر داشت) می‌ماند؛ عددی که تغییر کرده باشد جایگزین می‌شود.
+  async function captureStatsEarly(user, maxMs, anyUser, shouldStop) {
+    if (!(await statsInList(user, anyUser)) || !(await statsNeeded(user))) return false;
+    const t0 = Date.now();
+    let firstSeen = 0;
+    while (Date.now() - t0 < (maxMs || 10000)) {
+      if (shouldStop && shouldStop()) return false; // از صفحه رفتیم
+      const r = readProfileStats(user);
+      if (r.a && r.b.length >= 2) break;
+      if ((r.a || r.b.length) && !firstSeen) firstSeen = Date.now();
+      if (firstSeen && Date.now() - firstSeen > 5000) break;
+      await sleep(300);
+    }
+    const r = readProfileStats(user);
+    const uL = user.toLowerCase();
+    const map = (await getStore('xec_stats')).xec_stats || {};
+    const old = map[uL] && map[uL].v === STATS_V ? map[uL] : {};
+    const ob = old.b || [];
+    const nb = [r.b[0] || ob[0] || '', r.b[1] || ob[1] || ''];
+    map[uL] = { a: r.a || old.a || '', b: nb, ts: Date.now(), v: STATS_V }; // ts همیشه ثبت می‌شود تا تا هفته‌ی بعد دوباره تلاش نشود
+    await setStore({ xec_stats: map });
+    await log(`stats @${user}: ${[map[uL].a].concat(nb).filter(Boolean).join(' · ') || '(هیچ عددی دیده نشد؛ هفته‌ی بعد)'} [${LAST_STATS_DBG.s}]`);
+    return { a: map[uL].a, b: nb, read: !!(r.a || r.b.length) };
+  }
+  // در پس‌زمینه‌ی فلو اجرا می‌شود (کار اصلی را عقب نمی‌اندازد)
+  const ensureStats = f => captureStatsEarly(f.user, 10000, f.folder === 's');
+
+  // ---- پوشه S: ساعتِ «اولین توییتِ امروز» کاربر (بین ۴ پست اخیرش، به ساعت سیستم من) ----
+  function readFirstTweetToday(user) {
+    const uL = user.toLowerCase();
+    const mine = [];
+    for (const a of document.querySelectorAll('article[data-testid="tweet"]')) {
+      const h = handleOf(a);
+      if (!h || h.toLowerCase() !== uL) continue;                          // ریپست‌های دیگران حذف می‌شوند
+      const sc = a.querySelector('[data-testid="socialContext"]');
+      if (sc && /Pinned|سنجاق/i.test(sc.innerText || '')) continue;       // تویت سنجاق‌شده پست اخیر نیست
+      const tm = a.querySelector('time');
+      const ts = tm ? Date.parse(tm.getAttribute('datetime')) : NaN;
+      if (!isFinite(ts)) continue;
+      mine.push(ts);
+      if (mine.length >= 4) break;
+    }
+    const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    const start = d0.getTime();
+    const today = mine.filter(ts => ts >= start && ts < start + 864e5);
+    return { n: mine.length, ts: today.length ? Math.min.apply(null, today) : 0 };
+  }
+  async function captureFirstTweet(f) {
+    await waitFor(() => document.querySelector('article[data-testid="tweet"]'), 25000);
+    await sleep(1200);
+    let r = readFirstTweetToday(f.user);
+    if (r.n < 4) { await sleep(1800); r = readFirstTweetToday(f.user); } // اگر هنوز ۴ پست بارگذاری نشده، کمی بیشتر صبر
+    const map = (await getStore('xec_s_first')).xec_s_first || {};
+    map[f.user.toLowerCase()] = { ts: r.ts, at: Date.now() };         // ts=0: امروز توییتی نزده؛ بار بعد دوباره بررسی می‌شود
+    await setStore({ xec_s_first: map });
+    await log(`first tweet today @${f.user}: ${r.ts ? new Date(r.ts).toLocaleTimeString() : '(امروز توییت نزده)'} (از ${r.n} پست اخیر)`);
+  }
+
+  // آیا این کاربر مرا دنبال می‌کند؟ (نشان «Follows you» در سربرگ پروفایل). true / false / null (نامشخص)
+  async function followsMe() {
+    const hdr = await waitFor(() => document.querySelector('[data-testid="UserName"], [data-testid="UserProfileHeader_Items"], [data-testid="UserDescription"]'), 20000, 300);
+    if (!hdr) return null;
+    await sleep(1300); // نشان دنبال‌کردن کمی دیرتر از سربرگ بارگذاری می‌شود
+    if (document.querySelector('[data-testid="userFollowIndicator"]')) return true;
+    const box = (hdr.closest('[data-testid="primaryColumn"]') || document.body);
+    const un = document.querySelector('[data-testid="UserName"]');
+    const area = un && un.parentElement && un.parentElement.parentElement ? un.parentElement.parentElement : box;
+    return /Follows you|شما را دنبال می‌کند/i.test(area.innerText || '');
+  }
+
+  async function flowProfile(f) {
+    const statsP = ensureStats(f).catch(() => {}); // تا ۱۰ ثانیه در پس‌زمینه؛ هر عددی که بارگذاری شد ثبت می‌شود
+    const firstP = f.folder === 's' ? captureFirstTweet(f).catch(() => {}) : Promise.resolve(); // پوشه S: ساعت اولین توییتِ امروز
+    if (f.checkFollow) { // پوشه S: قبل از هر کامنت، اگر این کاربر مرا دنبال می‌کند، کامنت نمی‌شود و از لیست حذف می‌شود
+      showBox({ title: 'در حال کار...', fa: `بررسی اینکه @${f.user} شما را دنبال می‌کند یا نه` });
+      const fol = await followsMe();
+      await log('profile: follows-me check = ' + fol);
+      if (fol === true) {
+        const msg = `@${f.user} شما را دنبال می‌کند؛ کامنت گذاشته نمی‌شود و از لیست حذف شد.`;
+        await finishFlow(f, { ok: false, type: 'followed', reason: msg });
+        showBox({ title: 'دنبال‌کننده‌ی شما', fa: msg, warn: true });
+        return;
+      }
+    }
+    if (f.quote === false) { // فقط باز کردن پروفایل (+ اواتار)
+      await captureAvatar(f.user, 10000, f.folder === 's', f.folder !== 's');
+      await Promise.all([statsP, firstP]);
+      await log('profile: quote disabled (' + (f.skipWhy || 'by caller') + ')');
+      await finishFlow(f, { ok: true });
+      if (f.skipWhy) showBox({ title: 'ریپلای ساخته نشد', fa: f.skipWhy, warn: true });
+      return;
+    }
+    showBox({ title: 'در حال کار...', fa: `بررسی دو تویت اول @${f.user} و ساخت ریپلای` });
+    await captureAvatar(f.user, 4000, f.folder === 's', f.folder !== 's'); // کوتاه، تا مراحل اصلی عقب نیفتد
+    await log('profile: avatar step finished');
+    const ok = await waitFor(() => document.querySelector('article[data-testid="tweet"]'), 45000);
+    if (!ok) return failFlow(f, `تویتی در پروفایل @${f.user} پیدا نشد (حساب خصوصی، مسدود یا بدون تویت؟).`);
+    await sleep(900);
+    const own = [];
+    for (const a of document.querySelectorAll('article[data-testid="tweet"]')) {
+      const h = handleOf(a);
+      if (h && h.toLowerCase() === f.user.toLowerCase()) { // ریپست‌های دیگران حذف می‌شوند
+        const tm = a.querySelector('time');
+        const link = tm && tm.closest('a');
+        if (tm && link) own.push({ ts: Date.parse(tm.getAttribute('datetime')), href: link.getAttribute('href').split('?')[0], liked: !!a.querySelector('[data-testid="unlike"]'), restricted: !!replyBlocked(a, false) });
+      }
+      if (own.length >= 2) break;
+    }
+    if (!own.length) return failFlow(f, `در پروفایل @${f.user} تویت مناسبی پیدا نشد.`);
+    own.sort((a, b) => b.ts - a.ts);
+    const cands = own.filter(t => !t.liked && !t.restricted).map(t => t.href); // تویت لایک‌شده یا با ریپلای محدود رد می‌شود
+    await log(`profile: own tweets=${own.length}, usable=${cands.length}, liked=${own.filter(t => t.liked).length}, restricted=${own.filter(t => t.restricted).length}`);
+    if (!cands.length) {
+      if (own.some(t => t.restricted)) return failFlow(f, `ریپلای تویت‌های اخیر @${f.user} محدود شده یا قبلاً لایک شده‌اند؛ نمی‌شود کامنت گذاشت.`, 'restricted');
+      return failFlow(f, `تویت‌های اخیر @${f.user} قبلاً لایک شده‌اند؛ کامنت ساخته نشد.`, 'dup');
+    }
+    await Promise.all([statsP, firstP]); // قبل از رفتن به صفحه‌ی تویت، ثبت اعداد تمام شود (فقط باقی‌مانده‌ی انتظار)
+    await flowSet(Object.assign({}, f, { step: 'tweet', href: cands[0], cands: cands.slice(1), ts: Date.now() }));
+    location.href = 'https://x.com' + cands[0];
+  }
+
+  // مرحله ۲: متن تویت را بخوان، از Gemini بخواه ریپلای بسازد و در کادر ریپلای بگذار
+  async function flowTweet(f) {
+    const id = (f.href.match(/status\/(\d+)/) || [])[1];
+    const lk = 'xec_lock_' + id;
+    const prev = +sessionStorage.getItem(lk) || 0;
+    if (prev && Date.now() - prev < 3 * 60 * 1000) return; // این تب قبلاً برای این تویت اجرا شده
+    sessionStorage.setItem(lk, String(Date.now()));
+
+    const art = await waitFor(() => document.querySelector('article[data-testid="tweet"]'), 20000);
+    if (!art) return failFlow(f, 'صفحه تویت بارگذاری نشد.');
+    await sleep(700);
+
+    // آیا این تویت لایک شده؟ یا قبلاً برایش کامنت گذاشته‌ام؟
+    const liked = !!art.querySelector('[data-testid="unlike"]');
+    const replied = (await getStore('xec_replied')).xec_replied || {};
+    let already = !!replied[id];
+    if (!liked && !already && f.me) {
+      await sleep(2500); // تا ریپلای‌ها بارگذاری شوند
+      const meL = f.me.toLowerCase();
+      already = Array.from(document.querySelectorAll('article[data-testid="tweet"]')).slice(1)
+        .some(a => (handleOf(a) || '').toLowerCase() === meL);
+    }
+    const blocked = (!liked && !already) ? replyBlocked(art, true) : '';
+    await log(`tweet ${id}: liked=${liked} already=${already} blocked=${blocked || 'no'}`);
+    if (liked || already || blocked) {
+      const reason = liked ? 'تویت لایک شده است' : (already ? 'قبلاً برای این تویت کامنت گذاشته‌ای' : 'ریپلای این تویت محدود شده است');
+      const next = f.cands || [];
+      if (next.length) { // سراغ تویت بعدی
+        await flowSet(Object.assign({}, f, { step: 'tweet', href: next[0], cands: next.slice(1), ts: Date.now(), skipped: reason }));
+        location.href = 'https://x.com' + next[0];
+        return;
+      }
+      return failFlow(f, reason + '؛ کامنت ساخته نشد.', blocked ? 'restricted' : 'dup');
+    }
+
+    const more = art.querySelector('[data-testid="tweet-text-show-more-link"]');
+    if (more) { more.click(); await sleep(500); }
+    const text = ((art.querySelector('[data-testid="tweetText"]') || {}).innerText || '').trim();
+    if (!text) return failFlow(f, 'این تویت متن ندارد (فقط رسانه است).');
+    const tm = art.querySelector('time');
+    const cfg = (await getStore('xec_gemini')).xec_gemini || {};
+    if (!cfg.key) return failFlow(f, 'کلید Gemini وارد نشده است.');
+    const res = await new Promise(r => chrome.runtime.sendMessage(
+      { type: 'gemini', key: cfg.key, model: cfg.model, rules: cfg.rules, tweet: { author: f.user, text, time: tm ? tm.getAttribute('datetime') : '' } },
+      x => { void chrome.runtime.lastError; r(x || { error: 'پاسخی از Gemini دریافت نشد.' }); }));
+    await log('gemini: ' + (res.error ? 'error ' + res.error : (res.ok ? 'ok (' + res.model + ')' : 'not ok: ' + res.reason)));
+    if (res.error) return failFlow(f, 'خطای Gemini: ' + res.error);
+    if (!res.ok || !res.quote) return failFlow(f, res.reason || 'Gemini نتوانست برای این تویت ریپلای بسازد.');
+    if (res.quote.length > 280) return failFlow(f, 'متن ساخته‌شده بیش از ۲۸۰ کاراکتر است.');
+    if (!f.full) showBox({ title: 'ترجمه فارسی ریپلای', summary: res.summary, fa: res.fa, quote: res.quote, note: 'متن تا ۷ ثانیه دیگر در کادر ریپلای گذاشته می‌شود...', compose: { tid: id } });
+    const filled0 = await openReplyComposer(art, res.quote);
+    await log('composer filled=' + filled0);
+    if (f.full) return submitFull(f, id, replied, filled0); // حالت تمام‌اتوماتیک: ارسال + لایک
+    const rr = await resolveFilled(filled0, res.quote);
+    const filled = rr.filled;
+    if (filled) { replied[id] = Date.now(); await setStore({ xec_replied: replied }); }
+    await finishFlow(f, filled ? { ok: true, type: 'ok' } : { ok: false, type: 'fail', reason: rr.closed ? 'کادر بسته شد و ریپلایی گذاشته نشد' : 'متن در کادر ریپلای قرار نگرفت (از کادر گوشه صفحه کپی کن)' });
+    if (rr.byUser || rr.closed) return; // کادر همان‌طور می‌ماند / بسته شده
+    showBox({
+      title: 'ترجمه فارسی ریپلای',
+      summary: res.summary,
+      fa: res.fa,
+      quote: res.quote,
+      compose: { tid: id },
+      warn: !filled,
+      note: (filled ? 'متن یک بار در کادر ریپلای گذاشته شد؛ دکمه ارسال با خودت.' : 'متن در کادر قرار نگرفت؛ با دکمه «کپی متن» دستی بگذار.') + (res.model ? ' (مدل: ' + res.model + ')' : '')
+    });
+  }
+
+
+  // پوشه غیرارگانیک (لینک‌ها): لینک تویت باز شده؛ متن خوانده، ریپلای ساخته و در کادر گذاشته می‌شود (ارسال و لایک با خودم)
+  async function flowLink(f) {
+    const id = f.tid;
+    const lk = 'xec_lock_' + id;
+    const prev = +sessionStorage.getItem(lk) || 0;
+    if (prev && Date.now() - prev < 3 * 60 * 1000) return;
+    sessionStorage.setItem(lk, String(Date.now()));
+    showBox({ title: 'در حال کار...', fa: 'خواندن تویت و ساخت ریپلای' });
+
+    const art = await waitFor(() => Array.from(document.querySelectorAll('article[data-testid="tweet"]'))
+      .find(a => a.querySelector(`a[href*="/status/${id}"]`)) || null, 30000);
+    if (!art) return failFlow(f, 'تویت بارگذاری نشد (حذف شده، خصوصی یا لینک نادرست است).');
+    await sleep(700);
+    const more = art.querySelector('[data-testid="tweet-text-show-more-link"]');
+    if (more) { more.click(); await sleep(500); }
+    const blockedWhy = replyBlocked(art, true);
+    if (blockedWhy) { await log('link ' + id + ': reply blocked — ' + blockedWhy); return failFlow(f, 'ریپلای این تویت محدود شده است؛ نمی‌شود کامنت گذاشت (' + blockedWhy + ').'); }
+    const author = handleOf(art) || f.user || '';
+    const text = ((art.querySelector('[data-testid="tweetText"]') || {}).innerText || '').trim();
+    await log(`link ${id}: author=@${author} textLen=${text.length}`);
+    if (!text) return failFlow(f, 'این تویت متن ندارد (فقط رسانه است).');
+    const tm = art.querySelector('time');
+    const cfg = await getGemCfg();
+    if (!cfg.key) return failFlow(f, 'کلید Gemini وارد نشده است.');
+    const res = await new Promise(r => chrome.runtime.sendMessage(
+      { type: 'gemini', key: cfg.key, model: cfg.model, rules: cfg.rules, tweet: { author, text, time: tm ? tm.getAttribute('datetime') : '' } },
+      x => { void chrome.runtime.lastError; r(x || { error: 'پاسخی از Gemini دریافت نشد.' }); }));
+    await log('link gemini: ' + (res.error ? 'error ' + res.error : (res.ok ? 'ok (' + res.model + ')' : 'not ok: ' + res.reason)));
+    if (res.error) return failFlow(f, 'خطای Gemini: ' + res.error);
+    if (!res.ok || !res.quote) return failFlow(f, res.reason || 'Gemini نتوانست برای این تویت ریپلای بسازد.');
+    if (res.quote.length > 280) return failFlow(f, 'متن ساخته‌شده بیش از ۲۸۰ کاراکتر است.');
+    // اگر این تویت خودش کامنت است (تویتِ والد بالایش دیده می‌شود یا برچسب «Replying to» دارد)، فقط ترجمه‌ی خودِ کامنت نشان داده می‌شود، نه خلاصه
+    const allArts = Array.from(document.querySelectorAll('article[data-testid="tweet"]')).filter(a => !a.closest('[role="dialog"]'));
+    const isComment = allArts.indexOf(art) > 0 || REPLY_LABEL.test((art.innerText || '').slice(0, 600));
+    let srcText = res.summary, srcLabel = 'خلاصه تویت (نکات کلیدی)';
+    if (isComment) {
+      const tr = await askTask('translate', text);
+      srcText = tr.fa || ''; srcLabel = 'ترجمه کامنت';
+    }
+    const boxBase = { title: 'ترجمه فارسی ریپلای', summary: srcText, summaryLabel: srcLabel, fa: res.fa, quote: res.quote, compose: { tid: id } };
+    showBox(Object.assign({ note: 'متن تا ۷ ثانیه دیگر در کادر ریپلای گذاشته می‌شود...' }, boxBase));
+    const filled0 = await openReplyComposer(art, res.quote);
+    await log('link composer filled=' + filled0);
+    const rr = await resolveFilled(filled0, res.quote);
+    const filled = rr.filled;
+    await finishFlow(f, filled ? { ok: true, type: 'link_ok' } : { ok: false, type: 'link_fail', reason: rr.closed ? 'کادر بسته شد و ریپلایی گذاشته نشد' : 'متن در کادر ریپلای قرار نگرفت' });
+    if (rr.byUser || rr.closed) return;
+    showBox({
+      title: 'ترجمه فارسی ریپلای', summary: srcText, summaryLabel: srcLabel, fa: res.fa, quote: res.quote, compose: { tid: id }, warn: !filled,
+      note: (filled ? 'متن در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.' : 'متن در کادر قرار نگرفت؛ «کپی متن» را بزن، یا ریپلای فارسی خودت را بنویس.') + (res.model ? ' (مدل: ' + res.model + ')' : '')
+    });
+  }
+
+  // حالت تمام‌اتوماتیک: دکمه Reply را می‌زند، منتظر بسته شدن کادر می‌ماند و بعد تویت را لایک می‌کند
+  async function submitFull(f, id, replied, filled) {
+    if (!filled) return failFlow(f, 'متن در کادر ریپلای قرار نگرفت؛ ارسال انجام نشد.');
+    await sleep(1500);
+    const btn = document.querySelector('[role="dialog"] [data-testid="tweetButton"]');
+    if (!btn || btn.getAttribute('aria-disabled') === 'true') return failFlow(f, 'دکمه ارسال ریپلای فعال نشد.');
+    btn.click();
+    const closed = await waitFor(() => !document.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"]'), 12000, 300);
+    if (!closed) return failFlow(f, 'ارسال ریپلای تأیید نشد.');
+    replied[id] = Date.now();
+    await setStore({ xec_replied: replied });
+    await sleep(1500);
+    const like = document.querySelector('article[data-testid="tweet"] [data-testid="like"]');
+    if (like) { like.click(); await sleep(1200); }
+    await finishFlow(f, { ok: true, type: 'ok' });
+  }
+
+  async function openReplyComposer(art, text) {
+    const btn = art.querySelector('[data-testid="reply"]');
+    if (!btn) return false;
+    btn.click();
+    const tb = await waitFor(() => document.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"]'), 10000, 200);
+    if (!tb) return false;
+    const ed = tb.querySelector('[role="textbox"], [contenteditable="true"]') || tb;
+    const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+    for (let i = 0; i < 28; i++) { await sleep(250); if (typingFlag) return 'typing'; } // صبر ۷ ثانیه‌ای؛ اگر کاربر روی کادر فارسی کلیک کرد، متوقف می‌شود
+    if (typingFlag) return 'typing';
+    if (norm(ed.innerText).length === 0) { // فقط یک بار و فقط اگر کادر خالی است
+      ed.focus();
+      await sleep(300);
+      // فقط یک رویداد paste؛ (execCommand در ویرایشگر X گاهی متن را دوبار می‌گذارد)
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }
+    await sleep(1000);
+    return norm(ed.innerText).includes(norm(text).slice(0, 10));
+  }
+
+
+  // =====================================================================
+  //  بخش ۳: ثبت خودکار ریپلای‌های دستی
+  //  وقتی خودت روی X برای یکی از کاربران لیست ارگانیک ریپلای می‌فرستی،
+  //  همان کاربر برای امروز در لیست سفید می‌شود (بدون هیچ کار اضافه).
+  // =====================================================================
+  const pad2 = n => String(n).padStart(2, '0');
+  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+
+  // وقتی کادر ریپلای باز می‌شود، X آدرس را به /compose/post تغییر می‌دهد؛ صفحه‌ی واقعیِ زیرِ آن را نگه می‌داریم
+  let lastRealPath = location.pathname;
+  const realPathTimer = setInterval(() => {
+    const p = location.pathname;
+    if (!/^\/(compose|i\/)/.test(p)) lastRealPath = p;
+  }, 200);
+  const effectivePath = () => (/^\/(compose|i\/)/.test(location.pathname) ? lastRealPath : location.pathname);
+
+  const REPLY_LABEL = /(Replying to|در پاسخ به|Respondiendo a|En réponse à|Antwort an)/i;
+
+  // ---- نوار کوچک بالای صفحه: مراحل بررسی و خطاها را نشان می‌دهد (با تیک پنل قابل خاموش شدن) ----
+  function xecBar(steps, level) {
+    let host = document.getElementById('xec-bar');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'xec-bar';
+      host.style.cssText = 'all:initial;position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;';
+      host.attachShadow({ mode: 'open' });
+      document.documentElement.appendChild(host);
+    }
+    const root = host.shadowRoot;
+    root.innerHTML = `<style>
+      *{box-sizing:border-box;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
+      .b{min-width:260px;max-width:440px;background:#15202b;color:#e7e9ea;border:1px solid #38444d;border-radius:10px;padding:7px 10px;direction:rtl;font-size:12px;line-height:1.8;box-shadow:0 4px 16px rgba(0,0,0,.55)}
+      .b.err{border-color:#e0245e}.b.ok{border-color:#17bf63}
+      .h{display:flex;justify-content:space-between;align-items:center;color:#8ecdf8;font-weight:bold;margin-bottom:2px}
+      .x{cursor:pointer;color:#aab8c2;padding:0 4px}
+      .ok{color:#7ee787}.er{color:#ff8a8a}.in{color:#aab8c2}.wa{color:#ffb86b}
+    </style><div class="b ${level || ''}"><div class="h"><span>بررسی ثبت ریپلای (XEC v${XEC_VERSION})</span><span class="x">✕</span></div></div>`;
+    const box = root.querySelector('.b');
+    steps.slice(-2).forEach(([t, k]) => { // فقط دو خط آخر نشان داده می‌شود (لاگ کامل همچنان ذخیره می‌شود)
+      const d = document.createElement('div');
+      d.className = k === 'ok' ? 'ok' : k === 'err' ? 'er' : k === 'warn' ? 'wa' : 'in';
+      d.textContent = t;
+      box.appendChild(d);
+    });
+    root.querySelector('.x').onclick = () => host.remove();
+    clearTimeout(host._t);
+    host._t = setTimeout(() => host.remove(), level === 'err' ? 25000 : 12000);
+  }
+  // اگر تیک «نمایش اعلان وسط صفحه» در پنل خاموش باشد، نوار اصلاً نشان داده نمی‌شود
+  async function barOut(S, level) {
+    try {
+      const st = (await getStore('xec_settings')).xec_settings || {};
+      if (st.showBar === false) return;
+    } catch (e) {}
+    xecBar(S, level);
+  }
+  const onSettingsChanged = ch => {
+    if (ch && ch.xec_settings && ch.xec_settings.newValue && ch.xec_settings.newValue.showBar === false) {
+      const h = document.getElementById('xec-bar'); if (h) h.remove();
+    }
+  };
+  try { chrome.storage.onChanged.addListener(onSettingsChanged); } catch (e) {}
+
+  const normTxt = el => (((el && el.querySelector('[data-testid="tweetText"]')) || {}).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+  // شناسه و نویسنده‌ی تایمستمپ‌های تویت (بدون تویتِ نقل‌شده‌ی داخل آن)
+  function timeLinks(art) {
+    return Array.from(art.querySelectorAll('time')).filter(t => !t.closest('[data-testid="quoteTweet"]')).map(t => {
+      const a = t.closest('a');
+      const m = a && (a.getAttribute('href') || '').match(/^\/([^/]+)\/status\/(\d+)/);
+      return m ? { user: m[1].toLowerCase(), id: m[2] } : null;
+    }).filter(Boolean);
+  }
+
+  // اطلاعات تویتی که به آن ریپلای می‌شود (art = خودِ تویت؛ dlg = کادر ریپلای اگر از آنجا آمده)
+  function infoFromArticle(art, dlg, S) {
+    const handle = handleOf(art);
+    if (!handle) { S.push(['✗ یوزرنیم صاحب تویت خوانده نشد', 'err']); return null; }
+    const hL = handle.toLowerCase();
+    const links = timeLinks(art);
+    const mine = links.find(l => l.user === hL) || links[0];
+    const tid = mine ? mine.id : '';
+    // فقط وقتی در «فضای خودِ همان کاربر» هستم:
+    //  الف) پروفایل خودش (x.com/Alice)، یا
+    //  ب) صفحه‌ی خودِ تویتِ او (x.com/Alice/status/ID) و ریپلای به همان تویت اصلی
+    const path = effectivePath();
+    const parts = path.split('/').filter(Boolean);
+    const urlId = (path.match(/\/status\/(\d+)/) || [])[1] || '';
+    const pageOwner = (parts[0] || '').toLowerCase();
+    const sameOwner = !!parts.length && pageOwner === hL;
+    const ownProfile = sameOwner && !urlId &&
+      (parts.length === 1 || ['with_replies', 'media', 'highlights', 'articles'].includes(parts[1]));
+    let ownTweetPage = sameOwner && !!urlId && links.some(l => l.id === urlId);
+    if (sameOwner && urlId && !ownTweetPage && !links.length) {
+      // کادر ریپلای ممکن است زمان نداشته باشد: متن را با تویت اصلیِ همین صفحه مقایسه کن
+      const focal = Array.from(document.querySelectorAll('article[data-testid="tweet"]'))
+        .find(a => a !== art && !(dlg && dlg.contains(a)) && a.querySelector(`a[href*="/status/${urlId}"]`));
+      const t1 = normTxt(art), t2 = normTxt(focal);
+      if (t1 && t2 && t1 === t2) ownTweetPage = true;
+    }
+    // اگر این تویت خودش پاسخ به تویت دیگری باشد (بالای آن تویتِ والد دیده می‌شود)، تویتِ مستقلِ کاربر نیست:
+    // مثلاً کامنتی که او زیر پست من گذاشته. (ادامه‌ی رشته‌تویت‌های خودِ او مشکلی ندارد)
+    let replyParent = '';
+    if (ownTweetPage) {
+      const focalEl = !dlg ? art : Array.from(document.querySelectorAll('article[data-testid="tweet"]'))
+        .find(a => !a.closest('[role="dialog"]') && a.querySelector(`a[href*="/status/${urlId}"]`));
+      if (focalEl) {
+        const arts = Array.from(document.querySelectorAll('article[data-testid="tweet"]')).filter(a => !a.closest('[role="dialog"]'));
+        const i = arts.indexOf(focalEl);
+        if (i > 0) {
+          const p = arts.slice(0, i).map(a => (handleOf(a) || '').toLowerCase()).filter(Boolean).find(h => h !== hL);
+          if (p) replyParent = p;
+        }
+      }
+      if (replyParent) ownTweetPage = false;
+    }
+    let whereWhy = '';
+    if (!(ownProfile || ownTweetPage)) {
+      whereWhy = replyParent
+        ? `این تویت خودش پاسخ/کامنت به تویتِ @${replyParent} است، نه تویتِ مستقلِ کاربر`
+        : !sameOwner
+        ? `صاحب صفحه (@${parts[0] || '?'}) با صاحب تویت (@${handle}) یکی نیست (آدرس: ${path})`
+        : `این تویتِ اصلیِ همین صفحه نیست (جواب به تویت دیگری است) [تویت=${tid || '؟'} | صفحه=${urlId}]`;
+    }
+    return { handle, tid, text: (art.innerText || '').slice(0, 600), whereOk: !whereWhy, whereWhy, pageOwner, urlId };
+  }
+
+  // مسیر دکمه ارسال (Reply / Post)
+  function replyTarget(btn, S) {
+    const dlg = btn.closest('[role="dialog"]');
+    let art = null;
+    if (dlg) {
+      art = dlg.querySelector('article[data-testid="tweet"]'); // در کادر ریپلای، تویت اصلی بالای متن است
+      if (!art) { S.push(['✗ تویتِ هدف در کادر ارسال پیدا نشد (پست جدید است؟)', 'err']); return null; }
+    } else {
+      const m = effectivePath().match(/\/status\/(\d+)/);
+      if (!m) { S.push(['✗ این یک کادر ریپلای نیست (خارج از صفحه تویت)', 'err']); return null; }
+      const arts = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+      art = arts.find(a => a.querySelector(`a[href$="/status/${m[1]}"]`)) || arts[0] || null;
+      if (!art) { S.push(['✗ تویت اصلی صفحه پیدا نشد', 'err']); return null; }
+    }
+    return infoFromArticle(art, dlg, S);
+  }
+
+  async function recordManual(info, S) {
+    const k = info.handle.toLowerCase();
+    const st = await getStore(['xec_org_meta', 'xec_manual', 'xec_org_cids']);
+    const om = st.xec_org_meta || { users: {} };
+    const meL = (om.me || '').toLowerCase();
+    if (!meL) S.push(['⚠ یوزرنیم خودت در پوشه ارگانیک وارد نشده', 'warn']);
+    if (k === meL) { S.push(['✗ این تویت خودِ توست', 'err']); return false; }
+    if (!om.users || !om.users[k]) { S.push([`✗ @${info.handle} در لیست ارگانیک نیست`, 'err']); return false; }
+    S.push([`✓ @${info.handle} در لیست ارگانیک است`, 'ok']);
+    if (!info.whereOk) { S.push(['✗ ' + info.whereWhy, 'err']); return false; }
+    S.push(['✓ محل درست است (پروفایل یا تویتِ خودِ او)', 'ok']);
+    if (REPLY_LABEL.test(info.text)) { S.push(['✗ این تویت خودش ریپلای است', 'err']); return false; }
+    if (info.tid && st.xec_org_cids && st.xec_org_cids[k] && st.xec_org_cids[k][info.tid]) { S.push(['✗ این تویت، کامنتِ او زیر پست‌های من است', 'err']); return false; }
+    const man = st.xec_manual || {};
+    const t = todayStr();
+    man[k] = man[k] || [];
+    if (!man[k].includes(t)) man[k].push(t);
+    await setStore({ xec_manual: man });
+    S.push([`✓ ثبت شد: @${info.handle} برای امروز سفید می‌شود`, 'ok']);
+    return true;
+  }
+
+  const handled = {}; // کاربری که همین الان از مسیر دکمه ریپلای بررسی شد؛ مسیر ارسال دوباره‌کاری نکند
+  let manualBusy = false;
+
+
+  // کادر کمکی: با کلیک روی ریپلای هر تویت/کامنت، خلاصه (تویت) یا ترجمه (کامنت) فارسی و جای نوشتن ریپلای فارسی
+  async function assistReply(btn) {
+    if (window.__xecFlowBusy) return;
+    const st = await getStore(['xec_settings', 'xec_gemini']);
+    if ((st.xec_settings || {}).assist === false) return;
+    if (!(st.xec_gemini || {}).key) return;
+    const art = btn.closest('article[data-testid="tweet"]');
+    if (!art) return;
+    const text = ((art.querySelector('[data-testid="tweetText"]') || {}).innerText || '').trim().slice(0, 1500);
+    if (!text) return;
+    const links = timeLinks(art);
+    const tid = links.length ? links[0].id : '';
+    const urlId = (effectivePath().match(/\/status\/(\d+)/) || [])[1] || '';
+    const focal = !!urlId && links.some(l => l.id === urlId);
+    const isComment = REPLY_LABEL.test((art.innerText || '').slice(0, 600)) || (!!urlId && !focal);
+    const title = isComment ? 'ترجمه کامنت' : 'خلاصه تویت';
+    showBox({ title, fa: 'در حال دریافت از Gemini...', compose: { tid } });
+    const res = await askTask(isComment ? 'translate' : 'summary', text);
+    if (res.error || !res.fa) { showBox({ title, fa: 'خطا: ' + (res.error || 'پاسخ خالی بود'), warn: true, compose: { tid } }); return; }
+    showBox(isComment ? { title, fa: res.fa, compose: { tid } } : { title, summary: res.fa, compose: { tid } });
+  }
+
+  // مسیر ۱: کلیک روی دکمه ریپلای (حباب) زیر تویت = ریپلای حساب می‌شود (نیازی به بسته شدن کادر نیست)
+  async function onReplyIcon(btn) {
+    if (window.__xecFlowBusy || manualBusy) return;
+    const art = btn.closest('article[data-testid="tweet"]');
+    if (!art) return;
+    manualBusy = true;
+    const S = [['✓ دکمه ریپلای تویت زده شد', 'ok']];
+    try {
+      const info = infoFromArticle(art, null, S);
+      if (!info) { await barOut(S, 'err'); await log('manual: ' + S.map(x => x[0]).join(' | ')); return; }
+      S.push([`✓ هدف ریپلای: @${info.handle}`, 'ok']);
+      handled[info.handle.toLowerCase()] = Date.now();
+      const ok = await recordManual(info, S);
+      await barOut(S, ok ? 'ok' : 'err');
+      await log('manual: ' + S.map(x => x[0]).join(' | '));
+    } catch (e) {
+      S.push(['✗ خطا: ' + ((e && e.message) || e), 'err']);
+      await barOut(S, 'err');
+    } finally { manualBusy = false; }
+  }
+
+  // مسیر ۲: کلیک روی دکمه ارسال (Reply/Post) یا Ctrl+Enter؛ بدون انتظار برای بسته شدن کادر
+  async function onSubmitIntent(btn) {
+    if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+    if (window.__xecFlowBusy || manualBusy) return;
+    manualBusy = true;
+    const S = [['✓ کلید ارسال شناسایی شد', 'ok']];
+    try {
+      const info = replyTarget(btn, S);
+      if (!info) { await barOut(S, 'err'); await log('manual: ' + S.map(x => x[0]).join(' | ')); return; }
+      // برای پوشه لینک‌ها: ارسال ریپلای به این تویت = «ریپلای گذاشته شد»
+      if (info.tid || info.urlId) await pushRaw({ type: 'replied', tid: info.tid || info.urlId });
+      const k = info.handle.toLowerCase();
+      if (handled[k] && Date.now() - handled[k] < 5 * 60 * 1000) return; // قبلاً از دکمه ریپلای بررسی شده
+      S.push([`✓ هدف ریپلای: @${info.handle}`, 'ok']);
+      const ok = await recordManual(info, S);
+      await barOut(S, ok ? 'ok' : 'err');
+      await log('manual: ' + S.map(x => x[0]).join(' | '));
+    } catch (e) {
+      S.push(['✗ خطا: ' + ((e && e.message) || e), 'err']);
+      await barOut(S, 'err');
+    } finally { manualBusy = false; }
+  }
+
+  const SUBMIT_SEL = '[data-testid="tweetButton"], [data-testid="tweetButtonInline"]';
+  const SUBMIT_TEXT = /^(Reply|Post|پاسخ|ارسال|Responder|Répondre|Antworten)$/i;
+  const onClickCap = e => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const rb = t.closest('[data-testid="reply"]'); // دکمه حباب ریپلای زیر تویت
+    if (rb) { onReplyIcon(rb); assistReply(rb); return; }
+    let b = t.closest(SUBMIT_SEL);
+    if (!b) { // پشتیبان: دکمه‌ای با متن Reply/Post داخل کادر ارسال
+      const r = t.closest('[role="button"], button');
+      if (r && SUBMIT_TEXT.test((r.innerText || '').trim()) && (r.closest('[role="dialog"]') || r.closest('[data-testid="toolBar"]') || document.querySelector('[data-testid="tweetTextarea_0"]'))) b = r;
+    }
+    if (b) onSubmitIntent(b);
+  };
+  const onKeyCap = e => {
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
+    const b = document.querySelector('[role="dialog"] [data-testid="tweetButton"]') || document.querySelector('[data-testid="tweetButtonInline"]');
+    if (b) onSubmitIntent(b);
+  };
+  document.addEventListener('click', onClickCap, true);
+  document.addEventListener('keydown', onKeyCap, true);
+
+  const _oldCleanup = window.__xecCleanup;
+  window.__xecCleanup = () => {
+    try { _oldCleanup(); } catch (e) {}
+    document.removeEventListener('click', onClickCap, true);
+    document.removeEventListener('keydown', onKeyCap, true);
+    clearInterval(realPathTimer);
+    try { chrome.storage.onChanged.removeListener(onSettingsChanged); } catch (e) {}
+  };
+
+  runFlow();
+})();

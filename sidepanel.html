@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>X Engagement Checker</title>
+<style>
+  *{box-sizing:border-box;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
+  body{margin:0;background:#c9a27e;padding:10px}
+  .panel{background:#15202b;color:#e7e9ea;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:calc(100vh - 20px)}
+  h2{margin:0;font-size:15px}
+  h3{margin:0 0 6px;font-size:13px;color:#8ecdf8}
+  h3 .n{color:#aab8c2;font-weight:normal}
+  .box{background:#192734;border:1px solid #38444d;border-radius:10px;padding:8px}
+  input[type=text],input[type=password],input[type=number],input[type=search],textarea{width:100%;background:#0f1923;color:#e7e9ea;border:1px solid #38444d;border-radius:6px;padding:6px;font-size:13px;direction:ltr;text-align:left}
+  textarea{height:80px;resize:vertical}
+  button{border:none;border-radius:6px;padding:7px 10px;cursor:pointer;font-size:12px;color:#fff;background:#1d7ab8;flex:1}
+  button:disabled{opacity:.35;cursor:not-allowed}
+  button.red{background:#c0222c}
+  button.green{background:#1f8a4c}
+  button.orange{background:#c77a1a}
+  button.gray{background:#38444d}
+  button.fixed{flex:none}
+  .row{display:flex;gap:6px;margin-top:6px}
+  .stats{font-size:12px;color:#aab8c2;line-height:1.8;margin-top:6px}
+  .list{max-height:230px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+  .item{display:flex;justify-content:space-between;align-items:center;background:#0f1923;border:1px solid #38444d;border-radius:6px;padding:5px 8px;font-size:13px;direction:ltr;text-align:left}
+  .item.smart{color:#b388ff}
+  a.item{color:#1d9bf0;text-decoration:none}
+  a.item.smart{color:#b388ff}
+  a.item:hover{background:#1c2b3a}
+  a.item.visited{color:#fff}
+  .tag{font-size:11px;color:#7ee787}
+  .badge{background:#e0245e;border-radius:10px;padding:0 7px;font-size:11px;line-height:18px;color:#fff}
+  .empty{font-size:12px;color:#71808c}
+  .speed{font-size:12px;color:#aab8c2}
+  input[type=range]{width:100%}
+  .arrow{flex:none;width:30px;background:#38444d;padding:7px 0}
+  .head{display:flex;align-items:center;gap:6px}
+  .head h3{margin:0;flex:1}
+  .hint{font-size:11px;color:#71808c;margin-top:4px;line-height:1.7}
+  label.chk{display:flex;align-items:center;gap:6px;font-size:12px;color:#aab8c2;margin-top:6px}
+
+  .tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .tabs .tab{flex:1 1 auto;min-width:64px;background:#38444d;border-radius:8px 8px 0 0;padding:9px 6px}
+  .tabs .tab.on{background:#1d7ab8;font-weight:bold}
+  .pane{display:flex;flex-direction:column;gap:10px}
+  [hidden]{display:none !important}
+  .brname{direction:ltr;unicode-bidi:plaintext}
+  /* بخش‌های کشویی */
+  details.fold{border:1px solid #38444d;border-radius:10px;background:#192734}
+  details.fold>summary{cursor:pointer;list-style:none;padding:8px;font-size:13px;font-weight:bold;color:#8ecdf8;display:flex;align-items:center;justify-content:space-between;gap:6px;user-select:none}
+  details.fold>summary::-webkit-details-marker{display:none}
+  details.fold>summary::after{content:"▼";font-size:11px;color:#aab8c2;font-weight:normal}
+  details.fold[open]>summary::after{content:"▲"}
+  details.fold>.foldbody{padding:0 8px 8px;display:flex;flex-direction:column;gap:10px}
+  details.fold .foldbody>.box{background:#101b26}
+
+  #sessions{display:flex;flex-direction:column;gap:10px}
+  .sess{border:1px solid #38444d;border-radius:10px;background:#101b26}
+  .shead{display:flex;gap:6px;align-items:center;padding:8px}
+  .shead .sname{flex:1;direction:rtl;text-align:right;font-weight:bold}
+  .sbody{padding:0 8px 8px;display:flex;flex-direction:column;gap:10px}
+  .sess.collapsed .sbody{display:none}
+  .none{font-size:13px;color:#aab8c2;text-align:center;padding:20px 0}
+
+  .orow{direction:ltr;display:flex;align-items:center;gap:6px;background:#0f1923;border:1px solid #38444d;border-radius:6px;padding:5px 8px;font-size:13px}
+  .lamp{flex:none;width:12px;height:12px;border-radius:50%}
+  .l0{background:#e0245e;box-shadow:0 0 6px #e0245e}
+  .l1{background:#ffd400;box-shadow:0 0 6px #ffd400}
+  .l2{background:#17bf63;box-shadow:0 0 6px #17bf63}
+  .orow label{display:flex;align-items:center;gap:3px;font-size:11px;color:#aab8c2;flex:none}
+  .orow a.uname{flex:1;direction:ltr;text-align:left;color:#1d9bf0;text-decoration:none;overflow:hidden;text-overflow:ellipsis}
+  .orow a.uname.new{color:#3ddc84}
+  .orow a.uname.smart{color:#b388ff}
+  .orow a.uname.today{color:#fff}
+  .orow .cnt{font-size:11px;color:#71808c;flex:none;direction:rtl}
+  .orow .days{flex:none;min-width:22px;text-align:center;font-size:11px;color:#8ecdf8;direction:ltr;cursor:default}
+  .orow .days.red{color:#ff4d4f;font-weight:bold}
+  .orow .tm{flex:none;min-width:42px;text-align:center;font-size:11px;color:#8ecdf8;direction:ltr}
+  .orow .tm.recent{color:#7ee787;font-weight:bold}
+  .orow .nm{flex:1;min-width:0;display:flex;flex-direction:column}
+  .orow .nm a.uname{flex:none}
+  .orow .nm .meta{font-size:10px;line-height:1.3;color:#8b98a5;direction:ltr;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .orow .av{flex:none;width:24px;height:24px;border-radius:50%;background:#38444d;object-fit:cover}
+  .orow a.uname.retry{color:#ffd400}
+  input[readonly]{opacity:.7;cursor:not-allowed}
+  .lrow{display:flex;align-items:center;gap:6px;background:#0f1923;border:1px solid #38444d;border-radius:6px;padding:5px 8px;font-size:13px;direction:ltr}
+  .lrow .no{flex:none;min-width:22px;color:#71808c;font-size:11px}
+  .lrow a{flex:1;color:#1d9bf0;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lrow .x{flex:none;width:22px;padding:2px 0;background:#c0222c;line-height:16px;font-size:14px}
+  .lrow .why{flex:none;font-size:11px;color:#ff8a8a;direction:rtl;max-width:45%}
+  a.item.retry{color:#ffd400}
+  .orow .stars{display:flex;gap:1px;flex:none}
+  .orow .star{cursor:pointer;font-size:16px;line-height:1;color:#52606d;user-select:none}
+  .orow .star.on{color:#1d9bf0}
+  .orow.off{opacity:.45}
+  .orow label.offl{font-size:13px;cursor:pointer}
+  .orow .x{flex:none;width:22px;padding:2px 0;background:#c0222c;line-height:16px;font-size:14px}
+  .week{border:1px solid #38444d;border-radius:8px;margin-top:6px;background:#0f1923}
+  .whead{display:flex;align-items:center;gap:6px;padding:6px}
+  .whead span.t{flex:1;font-size:12px}
+  .wbody{padding:0 6px 6px;display:flex;flex-direction:column;gap:4px}
+  .week.collapsed .wbody{display:none}
+  .wrow{display:flex;justify-content:space-between;font-size:12px;direction:ltr;background:#15202b;border-radius:6px;padding:4px 8px}
+</style>
+</head>
+<body>
+<div class="panel">
+  <h2>X Engagement Checker <span id="verTag" style="font-size:11px;color:#71808c;font-weight:normal"></span></h2>
+  <div id="verBanner" class="box" style="border-color:#e0245e;color:#ff8a8a;font-size:12px;line-height:1.8" hidden></div>
+
+  <!-- Gemini: کشو -->
+  <div class="box">
+    <div class="head">
+      <button id="gemArrow" class="arrow gray" title="باز/بسته">▼</button>
+      <h3>Gemini و قوانین ساخت ریپلای</h3>
+    </div>
+    <div id="gemBody">
+      <div class="hint">API Key جمنی:</div>
+      <input type="password" id="gemKey" placeholder="AIza...">
+      <div class="hint">نام مدل‌ها (با کاما جدا کن): از اولی شروع می‌شود و اگر خطا داد (مثلاً شلوغی یا نبودن مدل)، مدل بعدی امتحان می‌شود. بهتر است جدیدترین اول باشد. «تست کلید» لیست مدل‌های موجود را نشان می‌دهد:</div>
+      <textarea id="gemModel" style="height:52px;direction:ltr;text-align:left" placeholder="gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite"></textarea>
+      <label class="chk"><input type="checkbox" id="gemAuto"> با کلیک روی یوزرنیم، ریپلای خودکار ساخته شود</label>
+      <div class="hint">قوانین ساخت ریپلای:</div>
+      <textarea id="gemRules" style="height:110px" placeholder="مثلاً: به انگلیسی بنویس، حداکثر ۲ جمله، لحن دوستانه، یک نکته مفید اضافه کن، هشتگ نگذار..."></textarea>
+      <div class="row">
+        <button id="gemSave" class="green">ذخیره / جایگزین کردن قوانین</button>
+        <button id="gemClear" class="red">پاک کردن</button>
+      </div>
+      <div class="row"><button id="gemTest" class="gray">تست کلید و لیست مدل‌ها</button></div>
+      <div class="stats" id="gemMsg"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="speed">سرعت اسکرول: <span id="spd">360</span> px/s</div>
+    <input type="range" id="speed" min="100" max="1500" step="20" value="360">
+  </div>
+
+  <div class="tabs">
+    <button id="tabS" class="tab">پوشه S</button>
+    <button id="tabLinks" class="tab on">پوشه غیرارگانیک</button>
+    <button id="tabNon" class="tab">پوشه اسکن</button>
+    <button id="tabOrg" class="tab">پوشه ارگانیک</button>
+    <button id="tabBridge" class="tab">پل من</button>
+  </div>
+
+
+  <!-- پوشه S: محیط کاملاً جدا؛ کاربران فقط با رها کردن مستقیم اضافه می‌شوند؛ قبل از هر کامنت چک می‌شود کاربر مرا دنبال می‌کند یا نه -->
+  <div id="paneS" class="pane" hidden>
+    <details class="fold" id="foldS" data-fold="S"><summary>یوزرنیم من و رها کردن یوزرنیم‌ها</summary><div class="foldbody">
+    <div class="box">
+      <h3>یوزرنیم من (فقط برای همین پوشه)</h3>
+      <input type="text" id="sMe" placeholder="@myusername">
+    </div>
+
+    <div class="box">
+      <h3>رها کردن یوزرنیم یا لینک پروفایل</h3>
+      <textarea id="sAdd" placeholder="یوزرنیم‌ها یا لینک پروفایل‌ها را اینجا Paste کنید..."></textarea>
+      <div class="row"><button id="sAddBtn">افزودن به لیست S</button></div>
+      <div class="stats" id="sAddMsg" style="color:#7ee787"></div>
+      <div class="hint">کاربران این پوشه فقط از همین کادر اضافه می‌شوند و با پوشه‌های دیگر هیچ ارتباطی ندارند (حتی رنگشان). رنگ فقط با کلیک روی خودِ کاربر در همین پوشه عوض می‌شود. قبل از هر کامنت اول چک می‌شود که کاربر شما را دنبال می‌کند یا نه؛ اگر دنبال می‌کرد، از لیست حذف می‌شود و کامنتی گذاشته نمی‌شود.</div>
+    </div>
+    </div></details>
+
+    <div class="box">
+      <h3>لیست S <span class="n" id="sCount"></span></h3>
+      <div class="row">
+        <button id="sExpTxt" class="gray">خروجی TXT</button>
+        <button id="sExpCsv" class="gray">خروجی Excel (CSV)</button>
+      </div>
+      <input type="search" id="sSearch" placeholder="🔍 جستجوی یوزرنیم در لیست S..." style="margin-top:6px">
+      <div class="list" id="sList" style="max-height:800px;margin-top:6px"></div>
+      <div class="stats" id="sCounter" style="color:#e7e9ea;font-size:13px;border-top:1px solid #38444d;padding-top:6px"></div>
+    </div>
+
+    <div class="box">
+      <div class="head">
+        <button id="ssemiArrow" class="arrow gray" title="باز/بسته">▼</button>
+        <h3>کامنت‌گذاری نیمه‌خودکار (ارسال با خودت)</h3>
+      </div>
+      <div id="ssemiBody">
+        <div class="hint">برای نفرات اول لیست S که امروز هنوز سفید نشده‌اند، یکی‌یکی پروفایل باز می‌شود؛ اول چک می‌شود کاربر شما را دنبال می‌کند یا نه (اگر دنبال می‌کرد از لیست حذف می‌شود) و بعد ریپلای آماده می‌شود. پنل باید باز بماند.</div>
+        <div class="row" style="align-items:center;flex-wrap:wrap">
+          <span class="hint" style="margin:0">تعداد:</span><input type="number" id="ssemiN" min="1" max="50" style="width:58px">
+          <span class="hint" style="margin:0">حداقل ثانیه:</span><input type="number" id="ssemiMin" min="5" max="600" style="width:58px">
+          <span class="hint" style="margin:0">حداکثر:</span><input type="number" id="ssemiMax" min="5" max="900" style="width:58px">
+        </div>
+        <div class="row">
+          <button id="ssemiStart" class="green">شروع</button>
+          <button id="ssemiStop" class="red">توقف</button>
+        </div>
+        <div class="stats" id="ssemiStatus"></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="head">
+        <button id="sfullArrow" class="arrow gray" title="باز/بسته">▼</button>
+        <h3>کامنت‌گذاری تمام‌اتوماتیک</h3>
+      </div>
+      <div style="margin-top:6px;padding:6px 8px;border:1px solid #e0245e;border-radius:6px;background:rgba(224,36,94,.12);color:#ff5c5c;font-size:12px;font-weight:bold;line-height:1.8">⚠ هشدار: به شدت توصیه می‌شود از این بخش برای کمتر از ۵ نفر و با فاصله‌ای بیشتر از ۳۰ تا ۶۰ ثانیه استفاده شود.</div>
+      <div id="sfullBody">
+        <div id="sfullLock">
+          <div class="hint" style="color:#ffb86b">🔒 این بخش قفل است. برای استفاده رمز را وارد کن.</div>
+          <div class="row" style="align-items:center">
+            <input type="password" id="sfullPass" placeholder="رمز" autocomplete="off" style="flex:1">
+            <button id="sfullUnlock" class="green" style="flex:none">باز کردن قفل</button>
+          </div>
+          <div class="stats" id="sfullLockMsg" style="color:#ff8a8a"></div>
+        </div>
+        <div id="sfullPanel" hidden>
+          <div class="hint">خودش اول چک می‌کند کاربر شما را دنبال می‌کند یا نه؛ اگر نه، ریپلای می‌سازد، می‌گذارد، دکمه Reply را می‌زند، تویت را لایک می‌کند و تب را می‌بندد. پنل باید باز بماند.</div>
+          <div class="row" style="align-items:center;flex-wrap:wrap">
+            <span class="hint" style="margin:0">تعداد:</span><input type="number" id="sfullN" min="1" max="50" style="width:58px">
+            <span class="hint" style="margin:0">حداقل ثانیه:</span><input type="number" id="sfullMin" min="5" max="600" style="width:58px">
+            <span class="hint" style="margin:0">حداکثر:</span><input type="number" id="sfullMax" min="5" max="900" style="width:58px">
+          </div>
+          <div class="row">
+            <button id="sfullStart" class="green">شروع</button>
+            <button id="sfullPause" class="orange" title="فقط یک وقفه؛ با «شروع» ادامه می‌یابد">توقف (وقفه)</button>
+            <button id="sfullStop" class="red" title="کاملاً متوقف می‌کند">توقف کامل</button>
+          </div>
+          <div class="stats" id="sfullStatus"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="box" id="sReportBox" hidden>
+      <h3>گزارش (کامنت‌های ساخته‌نشده / دنبال‌کننده‌های حذف‌شده)</h3>
+      <div id="sReport"></div>
+    </div>
+
+    <div class="box">
+      <h3>سوابق هفتگی (تعامل‌های من)</h3>
+      <div id="sWeeks"></div>
+    </div>
+  </div>
+
+  <!-- پوشه غیرارگانیک (جدید): ریپلای برای لینک تویت‌ها -->
+  <div id="paneLinks" class="pane">
+    <div class="box">
+      <div class="head">
+        <button id="lkArrow" class="arrow gray" title="باز/بسته">▼</button>
+        <h3>ساخت ریپلای نیمه‌خودکار برای لینک‌ها</h3>
+      </div>
+      <div id="lkBody">
+        <div class="hint">لینک‌ها به ترتیب باز می‌شوند، متن تویت خوانده می‌شود و ریپلای ساخته و در کادر گذاشته می‌شود. دکمه ارسال و لایک با خودت. بعد از ساخته شدن ریپلای، لینک از لیست حذف می‌شود. پنل باید باز بماند.</div>
+        <div class="row" style="align-items:center;flex-wrap:wrap">
+          <span class="hint" style="margin:0">تعداد:</span><input type="number" id="lkN" min="1" max="50" style="width:58px">
+          <span class="hint" style="margin:0">حداقل ثانیه:</span><input type="number" id="lkMin" min="5" max="600" style="width:58px">
+          <span class="hint" style="margin:0">حداکثر:</span><input type="number" id="lkMax" min="5" max="900" style="width:58px">
+        </div>
+        <div class="row">
+          <button id="lkStart" class="green">شروع</button>
+          <button id="lkStop" class="red">توقف</button>
+        </div>
+        <div class="stats" id="lkStatus"></div>
+        <div id="lkErrBox" hidden>
+          <h3 style="margin-top:8px;color:#ffb86b">خطاها (برای باز کردن لینک کلیک کن)</h3>
+          <div class="list" id="lkErrList"></div>
+          <button id="lkErrDel" class="red" style="margin-top:6px;width:100%">حذف همه خطاها</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h3>رها کردن لینک تویت‌ها</h3>
+      <textarea id="lkAdd" placeholder="لینک تویت‌ها را اینجا Paste کنید..."></textarea>
+      <div class="row"><button id="lkAddBtn">افزودن به لیست</button></div>
+      <div class="stats" id="lkAddMsg" style="color:#7ee787"></div>
+    </div>
+
+    <div class="box">
+      <h3>لینک‌های رها‌شده (به ترتیب) <span class="n" id="lkCount"></span></h3>
+      <div class="hint">روی هر لینک کلیک کن: تویت باز می‌شود و ریپلای ساخته می‌شود. در کادر گوشه‌ی صفحه خلاصه فارسی تویت، ترجمه ریپلای و جای نوشتن ریپلای فارسی خودت هست.</div>
+      <div class="list" id="lkList" style="max-height:420px;margin-top:6px"></div>
+    </div>
+  </div>
+
+  <!-- غیر ارگانیک -->
+  <div id="paneNon" class="pane">
+    <div class="row" style="margin-top:0"><button id="addSession" class="green">+ نشست</button></div>
+    <div id="sessions" class="pane"></div>
+  </div>
+
+  <!-- ارگانیک -->
+  <div id="paneOrg" class="pane" hidden>
+    <details class="fold" id="foldOrg" data-fold="org"><summary>یوزرنیم من، رها کردن یوزرنیم و اسکن پست‌های من</summary><div class="foldbody">
+    <div class="box">
+      <h3>یوزرنیم من (اسکن فقط روی پست‌های خودم)</h3>
+      <input type="text" id="orgMe" placeholder="@myusername">
+    </div>
+
+    <div class="box">
+      <h3>رها کردن یوزرنیم یا لینک یوزرنیم</h3>
+      <textarea id="orgAdd" placeholder="یوزرنیم‌ها یا لینک پروفایل‌ها را اینجا Paste کنید..."></textarea>
+      <div class="row"><button id="orgAddBtn">افزودن به لیست ارگانیک</button></div>
+      <div class="stats" id="orgAddMsg" style="color:#7ee787"></div>
+    </div>
+
+    <div class="box">
+      <h3>اسکن پست‌های من (تعامل آن‌ها با من)</h3>
+      <input type="text" id="orgTarget" placeholder="https://x.com/myusername/status/123...">
+      <div class="row"><button id="orgUseTab" class="gray">استفاده از تب فعلی</button></div>
+      <div class="row">
+        <button id="orgStart" class="green">شروع اسکن</button>
+        <button id="orgStop" class="red">توقف</button>
+      </div>
+      <div class="stats" id="orgTargetMsg"></div>
+      <div class="stats" id="orgStatus" style="color:#ff8a8a"></div>
+      <div class="hint">این اسکن فقط تویت و کامنت‌ها را می‌خواند تا تعامل کاربرانِ موجود در لیست را ثبت کند؛ هیچ کاربر جدیدی به لیست اضافه نمی‌کند. اسکن نشست‌های «پوشه اسکن» هم همین تعامل را برای کاربران لیست ثبت می‌کند.</div>
+    </div>
+    </div></details>
+
+    <div class="box">
+      <h3>لیست ارگانیک <span class="n" id="orgCount"></span></h3>
+      <div class="hint" id="gemWarn" style="color:#ff8a8a;font-size:12px"></div>
+      <label class="chk"><input type="checkbox" id="orgGemAuto"> با کلیک روی یوزرنیم، ریپلای خودکار ساخته شود</label>
+      <label class="chk"><input type="checkbox" id="barToggle"> نمایش اعلان وسط صفحه (بررسی ثبت ریپلای)</label>
+      <label class="chk"><input type="checkbox" id="assistToggle"> کادر کمکی ریپلای: با کلیک روی ریپلای هر تویت/کامنت، خلاصه یا ترجمه فارسی و جای نوشتن ریپلای فارسی نشان داده شود</label>
+      <div class="hint">چراغ: قرمز ۰ | زرد ۱–۲ | سبز ۳+ تعامل او با من در این هفته. نام سفید = امروز تعامل شد؛ بنفش = اسمارت؛ سبز = کمتر از یک هفته در لیست.</div>
+      <div class="row">
+        <button id="orgExpTxt" class="gray">خروجی TXT</button>
+        <button id="orgExpCsv" class="gray">خروجی Excel (CSV)</button>
+        <button id="orgResort" class="gray" title="مرتب‌سازی دوباره بر اساس بیشترین کامنت برای من">مرتب‌سازی مجدد</button>
+      </div>
+      <input type="search" id="orgSearch" placeholder="🔍 جستجوی یوزرنیم در لیست..." style="margin-top:6px">
+      <div class="list" id="orgList" style="max-height:800px;margin-top:6px"></div>
+      <div class="stats" id="orgCounter" style="color:#e7e9ea;font-size:13px;border-top:1px solid #38444d;padding-top:6px"></div>
+    </div>
+
+    <div class="box">
+      <div class="head">
+        <button id="semiArrow" class="arrow gray" title="باز/بسته">▼</button>
+        <h3>کامنت‌گذاری نیمه‌خودکار (ارسال با خودت)</h3>
+      </div>
+      <div id="semiBody">
+        <div class="hint">برای نفرات اول لیست که امروز هنوز سفید نشده‌اند، یکی‌یکی پروفایل باز می‌شود و ریپلای آماده می‌شود. پنل باید باز بماند.</div>
+        <div class="row" style="align-items:center;flex-wrap:wrap">
+          <span class="hint" style="margin:0">تعداد:</span><input type="number" id="semiN" min="1" max="50" style="width:58px">
+          <span class="hint" style="margin:0">حداقل ثانیه:</span><input type="number" id="semiMin" min="5" max="600" style="width:58px">
+          <span class="hint" style="margin:0">حداکثر:</span><input type="number" id="semiMax" min="5" max="900" style="width:58px">
+        </div>
+        <div class="row">
+          <button id="semiStart" class="green">شروع</button>
+          <button id="semiStop" class="red">توقف</button>
+        </div>
+        <div class="stats" id="semiStatus"></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="head">
+        <button id="fullArrow" class="arrow gray" title="باز/بسته">▼</button>
+        <h3>کامنت‌گذاری تمام‌اتوماتیک</h3>
+      </div>
+      <div style="margin-top:6px;padding:6px 8px;border:1px solid #e0245e;border-radius:6px;background:rgba(224,36,94,.12);color:#ff5c5c;font-size:12px;font-weight:bold;line-height:1.8">⚠ هشدار: به شدت توصیه می‌شود از این بخش برای کمتر از ۵ نفر و با فاصله‌ای بیشتر از ۳۰ تا ۶۰ ثانیه استفاده شود.</div>
+      <div id="fullBody">
+        <div id="fullLock">
+          <div class="hint" style="color:#ffb86b">🔒 این بخش قفل است. برای استفاده رمز را وارد کن.</div>
+          <div class="row" style="align-items:center">
+            <input type="password" id="fullPass" placeholder="رمز" autocomplete="off" style="flex:1">
+            <button id="fullUnlock" class="green" style="flex:none">باز کردن قفل</button>
+          </div>
+          <div class="stats" id="fullLockMsg" style="color:#ff8a8a"></div>
+        </div>
+        <div id="fullPanel" hidden>
+        <div class="hint">خودش ریپلای می‌سازد، می‌گذارد، دکمه Reply را می‌زند، در آخر تویت را لایک می‌کند و تب آن پروفایل را می‌بندد. پنل باید باز بماند.</div>
+        <div class="row" style="align-items:center;flex-wrap:wrap">
+          <span class="hint" style="margin:0">تعداد:</span><input type="number" id="fullN" min="1" max="50" style="width:58px">
+          <span class="hint" style="margin:0">حداقل ثانیه:</span><input type="number" id="fullMin" min="5" max="600" style="width:58px">
+          <span class="hint" style="margin:0">حداکثر:</span><input type="number" id="fullMax" min="5" max="900" style="width:58px">
+        </div>
+        <div class="row">
+          <button id="fullStart" class="green">شروع</button>
+          <button id="fullPause" class="orange" title="فقط یک وقفه؛ با «شروع» ادامه می‌یابد">توقف (وقفه)</button>
+          <button id="fullStop" class="red" title="کامنت‌گذاری خودکار را کاملاً متوقف می‌کند">توقف کامل</button>
+        </div>
+        <div class="stats" id="fullStatus"></div>
+          <div class="row"><button id="fullRelock" class="gray">🔒 قفل کردن دوباره</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="box" id="autoReportBox" hidden>
+      <h3>گزارش کامنت‌های ساخته‌نشده</h3>
+      <div id="autoReport"></div>
+    </div>
+
+    <div class="box">
+      <h3>عیب‌یابی ساخت ریپلای</h3>
+      <div class="row" style="margin-top:0"><button id="flowLogBtn" class="gray">کپی گزارش مراحل ریپلای</button></div>
+      <textarea id="flowLogTxt" style="height:90px;margin-top:6px;font-size:11px" readonly placeholder="بعد از کلیک روی یک یوزر و تمام شدن کار، اینجا را بزن و گزارش را برایم بفرست..."></textarea>
+    </div>
+
+    <div class="box">
+      <h3>سوابق هفتگی</h3>
+      <div id="orgWeeks"></div>
+    </div>
+  </div>
+  <!-- پوشه پل من: برای هر دوست یک نشست؛ هر نشست دو رمز (رمز من برای او / رمز او برای من) -->
+  <div id="paneBridge" class="pane" hidden>
+    <div class="box">
+      <h3>پل من</h3>
+      <div class="hint">برای هر دوست یک نشست بساز؛ نام نشست همان یوزرنیم X اوست. هر نشست دو رمز دارد: «رمز من برای او» را تو به دوستت می‌دهی و «رمز او برای من» را او به تو می‌دهد. هر رمز قرار است فقط برای یک دستگاه و فقط برای همین نشست کار کند.</div>
+      <div class="row"><input type="text" id="brUser" placeholder="@یوزرنیم دوست یا لینک پروفایلش"><button id="brAdd" class="fixed">+ نشست</button></div>
+      <div class="hint" id="brMsg"></div>
+    </div>
+    <div class="box">
+      <h3>لیست ارگانیک من برای اشتراک</h3>
+      <div class="stats" id="brShareInfo"></div>
+      <div class="hint">کاربرانی که در پوشه ارگانیک هم تیک S (اسمارت) و هم هر سه ★ آن‌ها فعال است، هرگز در پل به اشتراک گذاشته نمی‌شوند؛ نه در لیستی که دوستم از من می‌بیند، نه در لیستی که من از او می‌بینم (هر طرف قبل از ارسال، این کاربران را از لیست خودش بیرون می‌گذارد).</div>
+    </div>
+    <div id="brList" class="pane"></div>
+    <div class="hint">⚠ فعلاً فقط خودِ پوشه و نشست‌ها ساخته شده‌اند. رمزها هنوز به هیچ سروری وصل نیستند، پس دیدن لیست ارگانیک طرف مقابل و تیک زدن برای افزودن، بعد از راه‌اندازی سرور در مرحله‌ی بعد فعال می‌شود.</div>
+  </div>
+</div>
+<script src="sidepanel.js"></script>
+</body>
+</html>
