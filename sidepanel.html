@@ -47,10 +47,10 @@
   [hidden]{display:none !important}
   .brname{direction:ltr;unicode-bidi:plaintext}
   /* بخش‌های کشویی */
-  details.fold{border:1px solid #38444d;border-radius:10px;background:#192734}
-  details.fold>summary{cursor:pointer;list-style:none;padding:8px;font-size:13px;font-weight:bold;color:#8ecdf8;display:flex;align-items:center;justify-content:space-between;gap:6px;user-select:none}
+  details.fold{border:1px solid #ff9f43;border-radius:10px;background:#192734}
+  details.fold>summary{cursor:pointer;list-style:none;padding:8px;font-size:13px;font-weight:bold;color:#ff9f43;display:flex;align-items:center;justify-content:space-between;gap:6px;user-select:none}
   details.fold>summary::-webkit-details-marker{display:none}
-  details.fold>summary::after{content:"▼";font-size:11px;color:#aab8c2;font-weight:normal}
+  details.fold>summary::after{content:"▼";font-size:11px;color:#ff9f43;font-weight:normal}
   details.fold[open]>summary::after{content:"▲"}
   details.fold>.foldbody{padding:0 8px 8px;display:flex;flex-direction:column;gap:10px}
   details.fold .foldbody>.box{background:#101b26}
@@ -94,6 +94,7 @@
   .orow .star{cursor:pointer;font-size:16px;line-height:1;color:#52606d;user-select:none}
   .orow .star.on{color:#1d9bf0}
   .orow.off{opacity:.45}
+  .orow .fdot{flex:none;width:10px;height:10px;border-radius:50%;background:#22c55e;box-shadow:0 0 6px #22c55e;cursor:default}
   .orow label.offl{font-size:13px;cursor:pointer}
   .orow .x{flex:none;width:22px;padding:2px 0;background:#c0222c;line-height:16px;font-size:14px}
   .week{border:1px solid #38444d;border-radius:8px;margin-top:6px;background:#0f1923}
@@ -159,12 +160,18 @@
       <textarea id="sAdd" placeholder="یوزرنیم‌ها یا لینک پروفایل‌ها را اینجا Paste کنید..."></textarea>
       <div class="row"><button id="sAddBtn">افزودن به لیست S</button></div>
       <div class="stats" id="sAddMsg" style="color:#7ee787"></div>
-      <div class="hint">کاربران این پوشه فقط از همین کادر اضافه می‌شوند و با پوشه‌های دیگر هیچ ارتباطی ندارند (حتی رنگشان). رنگ فقط با کلیک روی خودِ کاربر در همین پوشه عوض می‌شود. قبل از هر کامنت اول چک می‌شود که کاربر شما را دنبال می‌کند یا نه؛ اگر دنبال می‌کرد، از لیست حذف می‌شود و کامنتی گذاشته نمی‌شود.</div>
+      <div class="hint">کاربران این پوشه فقط از همین کادر اضافه می‌شوند و با پوشه‌های دیگر هیچ ارتباطی ندارند (حتی رنگشان). رنگ فقط با کلیک روی خودِ کاربر در همین پوشه عوض می‌شود. قبل از هر کامنت اول چک می‌شود که کاربر شما را دنبال می‌کند یا نه؛ اگر دنبال می‌کرد، کامنتی گذاشته نمی‌شود و بسته به تیک «حذف فالوکنندگان» (بالای لیست S) یا از لیست حذف می‌شود یا فقط یک چراغ سبز کنار نامش می‌آید.</div>
     </div>
     </div></details>
 
     <div class="box">
       <h3>لیست S <span class="n" id="sCount"></span></h3>
+      <label class="chk"><input type="checkbox" id="sRemoveFol"> حذف فالوکنندگان از لیست (بعد از کلیک روی کاربر و باز شدن پروفایلش، اگر تو را دنبال می‌کرد حذف می‌شود). اگر تیک نباشد حذف نمی‌شوند و فقط یک چراغ سبز کنار نامشان می‌آید.</label>
+      <select id="sExpKind" style="width:100%;margin-top:6px;background:#0f1923;color:#e7e9ea;border:1px solid #38444d;border-radius:6px;padding:6px">
+        <option value="all">خروجی از: همه</option>
+        <option value="fol">خروجی از: فقط فالوکنندگان من</option>
+        <option value="non">خروجی از: فقط کسانی که من را فالو نکرده‌اند</option>
+      </select>
       <div class="row">
         <button id="sExpTxt" class="gray">خروجی TXT</button>
         <button id="sExpCsv" class="gray">خروجی Excel (CSV)</button>
@@ -172,6 +179,7 @@
       <input type="search" id="sSearch" placeholder="🔍 جستجوی یوزرنیم در لیست S..." style="margin-top:6px">
       <div class="list" id="sList" style="max-height:800px;margin-top:6px"></div>
       <div class="stats" id="sCounter" style="color:#e7e9ea;font-size:13px;border-top:1px solid #38444d;padding-top:6px"></div>
+      <div class="row"><button id="sClearAll" class="red">حذف همه کاربران پوشه S</button></div>
     </div>
 
     <div class="box">
@@ -180,7 +188,7 @@
         <h3>کامنت‌گذاری نیمه‌خودکار (ارسال با خودت)</h3>
       </div>
       <div id="ssemiBody">
-        <div class="hint">برای نفرات اول لیست S که امروز هنوز سفید نشده‌اند، یکی‌یکی پروفایل باز می‌شود؛ اول چک می‌شود کاربر شما را دنبال می‌کند یا نه (اگر دنبال می‌کرد از لیست حذف می‌شود) و بعد ریپلای آماده می‌شود. پنل باید باز بماند.</div>
+        <div class="hint">برای نفرات اول لیست S که امروز هنوز سفید نشده‌اند، یکی‌یکی پروفایل باز می‌شود؛ اول چک می‌شود کاربر شما را دنبال می‌کند یا نه (اگر دنبال می‌کرد، کامنت نمی‌شود؛ طبق تیک «حذف فالوکنندگان» حذف می‌شود یا فقط چراغ سبز می‌گیرد) و بعد ریپلای آماده می‌شود. پنل باید باز بماند.</div>
         <div class="row" style="align-items:center;flex-wrap:wrap">
           <span class="hint" style="margin:0">تعداد:</span><input type="number" id="ssemiN" min="1" max="50" style="width:58px">
           <span class="hint" style="margin:0">حداقل ثانیه:</span><input type="number" id="ssemiMin" min="5" max="600" style="width:58px">

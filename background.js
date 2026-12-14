@@ -129,7 +129,7 @@ async function listModels(key) {
   return { models: names };
 }
 
-const XEC_VERSION = '3.11.1';
+const XEC_VERSION = chrome.runtime.getManifest().version; // همیشه همان شماره‌ی manifest.json
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'version') { reply({ version: XEC_VERSION }); return; }

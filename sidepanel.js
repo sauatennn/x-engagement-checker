@@ -1,7 +1,7 @@
 // X Engagement Checker — Creators: @NewsTeleC & Claude (Anthropic)
 const RESERVED = new Set(['home','i','explore','search','notifications','messages','settings','compose','intent','share','hashtag','login','signup','tos','privacy','following','followers','bookmarks','lists','communities','premium','jobs']);
 const DEFAULT_MODELS = 'gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite';
-const XEC_VERSION = '3.11.1';
+const XEC_VERSION = chrome.runtime.getManifest().version; // همیشه همان شماره‌ی manifest.json
 const MAX = 30;
 const K = { index: 'xec_index', meta: s => `xs_${s}_meta`, seen: s => `xs_${s}_seen` };
 const $ = id => document.getElementById(id);
@@ -966,7 +966,7 @@ function load() {
       let och = false;
       let lch = false, sch = false;
       outs.forEach(o => {
-        if (o.folder === 's') { if (applyOutcomeS((o.user || '').toLowerCase(), o.type, o.reason)) sch = true; }
+        if (o.folder === 's') { if (applyOutcomeS((o.user || '').toLowerCase(), o.type, o.reason, o.follows)) sch = true; }
         else if (o.type === 'link_ok' || o.type === 'replied' || o.type === 'link_fail') { if (applyLinkOutcome(o)) lch = true; }
         else if (applyOutcome((o.user || '').toLowerCase(), o.type)) och = true;
       });
@@ -1527,7 +1527,7 @@ $('lkAdd').addEventListener('paste', e => {
 });
 
 // اول پروفایل صاحب تویت باز می‌شود، PROFILE_WAIT_MS صبر می‌کند، بعد همان تب به لینک تویت می‌رود
-const PROFILE_WAIT_MS = 3000; // ۳ ثانیه؛ برای تغییر زمان فقط این عدد را عوض کن
+const PROFILE_WAIT_MS = 15000; // ۱۵ ثانیه؛ برای تغییر زمان فقط این عدد را عوض کن
 function openTweetAfterProfile(it, flowExtra, cb) {
   chrome.tabs.create({ url: 'https://x.com/' + it.user, active: true }, tab => {
     if (!tab) { cb(null); return; }
@@ -1721,14 +1721,17 @@ $('sMe').addEventListener('change', e => {
 $('sSearch').addEventListener('input', e => { sQuery = e.target.value.trim().replace(/^@/, '').toLowerCase(); renderS(); });
 
 // نتیجه‌ی ساخت ریپلای فقط روی کاربران همین پوشه اثر می‌گذارد
-function applyOutcomeS(k, type, reason) {
+function applyOutcomeS(k, type, reason, follows) {
   const u = sMeta.users[k]; if (!u) return false;
   const today = dayStr(new Date());
-  if (type === 'ok') { u.clickDays = addDayTo(u.clickDays || [], today); u.retry = false; }
+  if (type === 'followsme') { u.follows = !!follows; u.followsTs = Date.now(); } // چراغ سبز: این کاربر مرا دنبال می‌کند
+  else if (type === 'ok') { u.clickDays = addDayTo(u.clickDays || [], today); u.retry = false; }
   else if (type === 'dup' || type === 'restricted') {
     if (u.retry) { u.whiteDays = addDayTo(u.whiteDays || [], today); u.retry = false; }
     else u.retry = true;
-  } else if (type === 'followed') { // کاربر مرا دنبال می‌کند: از لیست حذف می‌شود
+  } else if (type === 'followed') { // کاربر مرا دنبال می‌کند (تیک حذف روشن): از لیست حذف می‌شود و در بایگانی فالوکنندگان می‌ماند تا خروجی‌اش ممکن باشد
+    sMeta.followersArchive = sMeta.followersArchive || [];
+    if (!sMeta.followersArchive.some(a => a.name.toLowerCase() === k)) sMeta.followersArchive.push({ name: u.name, ts: Date.now() });
     sMeta.report = sMeta.report || [];
     sMeta.report.push({ name: u.name, reason: reason || 'شما را دنبال می‌کند؛ از لیست حذف شد', time: Date.now(), kind: 'followed' });
     sRemove(k);
@@ -1748,13 +1751,24 @@ function sOpenUser(name) {
   chrome.tabs.create({ url: 'https://x.com/' + name, active: true }, tab => {
     if (!tab) return;
     const skipWhy = !wantQuote ? (!gem.key ? 'کلید Gemini وارد نشده است (کشوی بالای پنل).' : 'تیک «ساخت خودکار ریپلای» خاموش است.') : '';
-    chrome.storage.local.set({ ['xec_flow_' + tab.id]: { tabId: tab.id, user: name, step: 'profile', ts: Date.now(), me: sMeta.me || '', quote: wantQuote, skipWhy, folder: 's', checkFollow: true } });
+    chrome.storage.local.set({ ['xec_flow_' + tab.id]: { tabId: tab.id, user: name, step: 'profile', ts: Date.now(), me: sMeta.me || '', quote: wantQuote, skipWhy, folder: 's', checkFollow: true, removeFollowers: sMeta.removeFollowers !== false } });
   });
 }
 
+function sArchiveOnly() { return (sMeta.followersArchive || []).filter(a => !sMeta.users[a.name.toLowerCase()]); }
 function renderS() {
   const meEl = $('sMe'); if (document.activeElement !== meEl) meEl.value = sMeta.me ? '@' + sMeta.me : '';
   const keys = sSortedKeys();
+  $('sRemoveFol').checked = sMeta.removeFollowers !== false;
+  { // تعداد هر دسته کنار گزینه‌های خروجی
+    const arch = sArchiveOnly().length;
+    const folN = keys.filter(k => sMeta.users[k].follows === true).length + arch;
+    const nonN = keys.filter(k => sMeta.users[k].follows === false).length;
+    const o = $('sExpKind').options;
+    o[0].textContent = `خروجی از: همه (${keys.length + arch})`;
+    o[1].textContent = `خروجی از: فقط فالوکنندگان من (${folN})`;
+    o[2].textContent = `خروجی از: فقط کسانی که من را فالو نکرده‌اند (${nonN})`;
+  }
   const shown = sQuery ? keys.filter(k => sMeta.users[k].name.toLowerCase().includes(sQuery)) : keys;
   $('sCount').textContent = sQuery ? '(' + shown.length + ' از ' + keys.length + ')' : '(' + keys.length + ')';
 
@@ -1806,7 +1820,9 @@ function renderS() {
       const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'حذف از لیست';
       x.addEventListener('click', () => { if (!confirm(`@${u.name} از لیست S حذف شود؟`)) return; sRemove(k); saveS(); });
 
-      row.append(dEl, av, nameCell(a, k), cnt, lblS, stars, lblO, x);
+      const fd = document.createElement('span');
+      if (u.follows === true) { fd.className = 'fdot'; fd.title = 'این کاربر شما را دنبال می‌کند' + (u.followsTs ? ' (آخرین بررسی: ' + new Date(u.followsTs).toLocaleDateString('fa-IR') + ')' : ''); }
+      row.append(dEl, av, nameCell(a, k), ...(u.follows === true ? [fd] : []), cnt, lblS, stars, lblO, x);
       el.appendChild(row);
     });
   });
@@ -1882,21 +1898,43 @@ function renderSWeeks(keys) {
   });
 }
 
-// ---- خروجی
+// ---- خروجی (همه / فقط فالوکنندگان / فقط غیرفالوکنندگان)
+function sExportRows(kind) {
+  const rows = [];
+  sSortedKeys().forEach(k => {
+    const u = sMeta.users[k];
+    const f = u.follows === true ? 'yes' : (u.follows === false ? 'no' : '');
+    if (kind === 'all' || (kind === 'fol' && f === 'yes') || (kind === 'non' && f === 'no')) rows.push({ k, u, f });
+  });
+  if (kind !== 'non') sArchiveOnly().forEach(a => rows.push({ k: null, u: null, name: a.name, f: 'yes', removed: true })); // فالوکنندگانی که با تیک حذف از لیست رفته‌اند
+  return rows;
+}
+const sKindName = { all: 'all', fol: 'followers', non: 'non-followers' };
 $('sExpTxt').onclick = () => {
-  const keys = sSortedKeys();
-  if (!keys.length) return;
-  download('s-list.txt', keys.map(k => sMeta.users[k].name).join('\r\n'), 'text/plain');
+  const kind = $('sExpKind').value;
+  const rows = sExportRows(kind);
+  if (!rows.length) { alert('در این دسته کاربری وجود ندارد.'); return; }
+  download('s-list-' + sKindName[kind] + '.txt', rows.map(r => r.u ? r.u.name : r.name).join('\r\n'), 'text/plain');
 };
 $('sExpCsv').onclick = () => {
-  const keys = sSortedKeys();
-  if (!keys.length) return;
-  const rows = [['username', 'link', 'smart', 'stars', 'my_interactions', 'added', 'days_in_list', 'first_tweet_today', 'off']];
-  keys.forEach(k => {
-    const u = sMeta.users[k];
-    rows.push([u.name, 'https://x.com/' + u.name, u.smart ? 'yes' : '', starLevel(u), sMine(k), dayStr(new Date(u.added)), daysInList(u), sFirstTs(k) ? fmtClock(sFirstTs(k)) : '', u.off ? 'yes' : '']);
+  const kind = $('sExpKind').value;
+  const list = sExportRows(kind);
+  if (!list.length) { alert('در این دسته کاربری وجود ندارد.'); return; }
+  const rows = [['username', 'link', 'follows_me', 'removed_from_list', 'smart', 'stars', 'my_interactions', 'added', 'days_in_list', 'first_tweet_today', 'off']];
+  list.forEach(r => {
+    if (!r.u) { rows.push([r.name, 'https://x.com/' + r.name, 'yes', 'yes', '', '', '', '', '', '', '']); return; }
+    const u = r.u, k = r.k;
+    rows.push([u.name, 'https://x.com/' + u.name, r.f, '', u.smart ? 'yes' : '', starLevel(u), sMine(k), dayStr(new Date(u.added)), daysInList(u), sFirstTs(k) ? fmtClock(sFirstTs(k)) : '', u.off ? 'yes' : '']);
   });
-  download('s-list.csv', '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+  download('s-list-' + sKindName[kind] + '.csv', '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+};
+$('sRemoveFol').addEventListener('change', e => { sMeta.removeFollowers = e.target.checked; saveS(); });
+$('sClearAll').onclick = () => {
+  const n = Object.keys(sMeta.users).length, a = sArchiveOnly().length;
+  if (!n && !a) { alert('لیست S خالی است.'); return; }
+  if (!confirm(`همه ${n} کاربر پوشه S` + (a ? ` و ${a} فالوکننده‌ی حذف‌شده‌ی بایگانی` : '') + ' حذف شود؟ این کار برگشت‌پذیر نیست؛ اگر خروجی می‌خواهی اول بگیر.')) return;
+  sMeta.users = {}; sMeta.order = []; sMeta.followersArchive = []; sMeta.report = [];
+  saveS();
 };
 
 // ---- کامنت‌گذاری نیمه‌خودکار و تمام‌اتوماتیک پوشه S
@@ -1918,7 +1956,7 @@ async function runAutoS(mode) { // 'ssemi' | 'sfull'
     if (!u) continue;
     auto.text[mode] = `(${i + 1} از ${queue.length}) در حال کار روی @${u.name}...`;
     renderAuto();
-    const res = await processUser(u.name, mode, { folder: 's', checkFollow: true, me: sMeta.me || '' });
+    const res = await processUser(u.name, mode, { folder: 's', checkFollow: true, removeFollowers: sMeta.removeFollowers !== false, me: sMeta.me || '' });
     if (res.stopped) break;
     done++;
     const type = res.type || (res.ok ? 'ok' : 'fail');

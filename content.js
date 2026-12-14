@@ -3,7 +3,7 @@
   try { if (window.__xecCleanup) window.__xecCleanup(); } catch (e) {}
 
   const RESERVED = new Set(['home','i','explore','search','notifications','messages','settings','compose','intent','share','hashtag','login','signup','tos','privacy','following','followers','bookmarks','lists','communities','premium','jobs']);
-  const XEC_VERSION = '3.11.1';
+  const XEC_VERSION = chrome.runtime.getManifest().version; // همیشه همان شماره‌ی manifest.json
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const getStore = keys => new Promise(r => chrome.storage.local.get(keys, r));
   const setStore = o => new Promise(r => chrome.storage.local.set(o, r));
@@ -666,14 +666,22 @@
   async function flowProfile(f) {
     const statsP = ensureStats(f).catch(() => {}); // تا ۱۰ ثانیه در پس‌زمینه؛ هر عددی که بارگذاری شد ثبت می‌شود
     const firstP = f.folder === 's' ? captureFirstTweet(f).catch(() => {}) : Promise.resolve(); // پوشه S: ساعت اولین توییتِ امروز
-    if (f.checkFollow) { // پوشه S: قبل از هر کامنت، اگر این کاربر مرا دنبال می‌کند، کامنت نمی‌شود و از لیست حذف می‌شود
+    if (f.checkFollow) { // پوشه S: قبل از هر کامنت چک می‌شود کاربر مرا دنبال می‌کند یا نه
       showBox({ title: 'در حال کار...', fa: `بررسی اینکه @${f.user} شما را دنبال می‌کند یا نه` });
       const fol = await followsMe();
       await log('profile: follows-me check = ' + fol);
+      if (fol !== null) await pushRaw({ user: f.user, type: 'followsme', folder: f.folder || '', follows: fol === true }); // چراغ سبز در لیست S
       if (fol === true) {
-        const msg = `@${f.user} شما را دنبال می‌کند؛ کامنت گذاشته نمی‌شود و از لیست حذف شد.`;
-        await finishFlow(f, { ok: false, type: 'followed', reason: msg });
-        showBox({ title: 'دنبال‌کننده‌ی شما', fa: msg, warn: true });
+        if (f.removeFollowers !== false) { // تیک «حذف فالوکنندگان» روشن: از لیست حذف می‌شود
+          const msg = `@${f.user} شما را دنبال می‌کند؛ کامنت گذاشته نمی‌شود و از لیست حذف شد.`;
+          await finishFlow(f, { ok: false, type: 'followed', reason: msg });
+          showBox({ title: 'دنبال‌کننده‌ی شما', fa: msg, warn: true });
+        } else { // تیک خاموش: در لیست می‌ماند و فقط چراغ سبز می‌گیرد
+          const msg = `@${f.user} شما را دنبال می‌کند؛ کامنت گذاشته نمی‌شود، در لیست می‌ماند و چراغ سبز می‌گیرد.`;
+          await Promise.all([statsP, firstP]); // اعداد زیر یوزر برای این کاربر هم ثبت شود
+          await finishFlow(f, { ok: true, type: 'follows_kept', reason: msg });
+          showBox({ title: 'دنبال‌کننده‌ی شما', fa: msg });
+        }
         return;
       }
     }
