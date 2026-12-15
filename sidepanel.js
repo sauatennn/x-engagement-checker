@@ -2,7 +2,6 @@
 const RESERVED = new Set(['home','i','explore','search','notifications','messages','settings','compose','intent','share','hashtag','login','signup','tos','privacy','following','followers','bookmarks','lists','communities','premium','jobs']);
 const DEFAULT_MODELS = 'gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite';
 const XEC_VERSION = chrome.runtime.getManifest().version; // همیشه همان شماره‌ی manifest.json
-const MAX = 30;
 const K = { index: 'xec_index', meta: s => `xs_${s}_meta`, seen: s => `xs_${s}_seen` };
 const $ = id => document.getElementById(id);
 
@@ -20,7 +19,7 @@ const auto = { running: false, mode: '', stop: false, pause: false, text: { semi
 let avatars = {};
 let firstMap = {}; // پوشه S: ساعت اولین توییتِ امروزِ هر کاربر (ثبت‌شده توسط اسکریپت صفحه)
 let statsMap = {}; // اعداد پروفایل (زیر اواتار و کنار یوزرنیم)، هفته‌ای یک بار به‌روز می‌شود
-let settings = { showBar: true, assist: true };
+let settings = { showBar: true, assist: true, autoSess: true };
 let typingTs = 0; // زمان آخرین «در حال نوشتن ریپلای فارسی» در صفحه X (0 = فعال نیست)
 const isTyping = () => typingTs > 0 && Date.now() - typingTs < 15 * 60 * 1000;
 let nl = { items: [], errors: [] }; // پوشه غیرارگانیک (لینک‌ها)
@@ -262,6 +261,7 @@ const TEMPLATE = `
   <div class="shead">
     <button class="arrow gray" title="باز/بسته">▼</button>
     <input type="text" class="sname" placeholder="نام نشست">
+    <label class="inallw" title="این نشست در «اسکن همه» شرکت کند"><input type="checkbox" class="inAll"> اسکن همه</label>
     <button class="sdel red fixed">Delete</button>
   </div>
   <div class="sbody">
@@ -328,6 +328,7 @@ function buildCard(sid) {
   bindFold(q(card, '.sfold'), 'sess:' + sid);
 
   q(card, '.arrow').onclick = () => { meta().collapsed = !meta().collapsed; saveMeta(sid); renderCard(sid); };
+  q(card, '.inAll').addEventListener('change', e => { meta().inAll = e.target.checked; saveMeta(sid); });
   q(card, '.sname').addEventListener('change', e => { meta().name = e.target.value.trim() || 'نشست'; saveMeta(sid); });
 
   q(card, '.sdel').onclick = () => {
@@ -383,7 +384,7 @@ function buildCard(sid) {
   });
 
   q(card, '.btnStart').onclick = () => { if (needSetup(sid)) return; runRound(sid, 1); };
-  q(card, '.btnStop').onclick = () => toTab(sid, { type: 'stopScroll' }, () => { runningSid = null; renderAll(); });
+  q(card, '.btnStop').onclick = () => { scanAll.stop = true; toTab(sid, { type: 'stopScroll' }, () => { runningSid = null; renderAll(); }); };
   q(card, '.btnResume').onclick = () => {
     if (needSetup(sid)) return;
     const m = meta();
@@ -487,6 +488,7 @@ function renderCard(sid) {
   q(card, '.arrow').textContent = meta.collapsed ? '◀' : '▼';
   const nameEl = q(card, '.sname');
   if (document.activeElement !== nameEl) nameEl.value = meta.name;
+  q(card, '.inAll').checked = !!meta.inAll;
   if (meta.collapsed) return;
 
   const meEl = q(card, '.me'); if (document.activeElement !== meEl) meEl.value = meta.me ? '@' + meta.me : '';
@@ -574,7 +576,7 @@ function renderCard(sid) {
   clickList(sid, q(card, '.organic'), organic, 'organic');
   clickList(sid, q(card, '.spam'), spam, 'spam');
 
-  const busy = runningSid !== null;
+  const busy = runningSid !== null || scanAll.running;
   q(card, '.btnStart').disabled = busy || meta.round.n > 0;
   q(card, '.btnStop').disabled = runningSid !== sid;
   q(card, '.btnResume').disabled = busy || meta.round.n === 0;
@@ -593,8 +595,9 @@ function renderSessions() {
   if (!order.length) { box.innerHTML = '<div class="none">نشستی وجود ندارد. با دکمه «+ نشست» یکی بساز.</div>'; }
   else { const nn = box.querySelector('.none'); if (nn) nn.remove(); }
   order.forEach(renderCard);
-  $('addSession').disabled = order.length >= MAX;
-  $('addSession').textContent = `+ نشست (${order.length}/${MAX})`;
+  renderScanAll();
+  $('addSession').disabled = false;
+  $('addSession').textContent = `+ نشست (${order.length})`;
 }
 
 // ---------- render: ارگانیک ----------
@@ -799,7 +802,7 @@ function bindFold(det, key) {
   });
 }
 function syncFolds() {
-  [['foldS', 'S'], ['foldOrg', 'org']].forEach(([id, key]) => {
+  [['foldS', 'S'], ['foldOrg', 'org'], ['foldScanAll', 'scanall']].forEach(([id, key]) => {
     const det = $(id); if (!det) return;
     bindFold(det, key);
     const want = !!(ui.fold && ui.fold[key]);
@@ -807,7 +810,16 @@ function syncFolds() {
   });
 }
 
+function applyTranslatorOnly() {
+  const on = !!settings.translatorOnly;
+  document.body.classList.toggle('to-only', on);
+  $('translatorOnly').checked = on;
+  $('toHint').hidden = !on;
+  $('toAssistRow').hidden = !on;
+  $('toAssist').checked = settings.assist !== false;
+}
 function renderAll() {
+  applyTranslatorOnly();
   syncFolds();
   renderGem();
   renderTabs();
@@ -915,6 +927,117 @@ function brAddSession() {
 $('brAdd').onclick = brAddSession;
 $('brUser').addEventListener('keydown', e => { if (e.key === 'Enter') brAddSession(); });
 
+// ---------- ساخت خودکار نشست برای تویت جدید من ----------
+// content.js وقتی پروفایل خودم باز است و تویت تازه‌ام را می‌بیند، آن را در xec_newposts می‌گذارد؛ اینجا برایش نشست ساخته می‌شود.
+// اگر پنل بسته باشد، نشست‌ها بعد از باز شدن پنل ساخته می‌شوند.
+const autoSessDone = new Set();
+const nameFromText = t => {
+  const w = String(t || '').replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).slice(0, 3).join(' ');
+  return w ? w.slice(0, 40) : 'تویت جدید';
+};
+function consumeNewPosts(posts) {
+  chrome.storage.local.remove('xec_newposts');
+  if (settings.autoSess === false || settings.translatorOnly) return;
+  const known = new Set(order.map(sid => S[sid] && S[sid].meta && S[sid].meta.target && S[sid].meta.target.id).filter(Boolean));
+  const out = {};
+  const names = [];
+  posts.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(p => {
+    if (!p || !p.id || autoSessDone.has(p.id) || known.has(p.id)) return;
+    autoSessDone.add(p.id);
+    const sid = newId(); counter++; order.unshift(sid);
+    const meta = defMeta(counter);
+    meta.name = nameFromText(p.text);
+    meta.me = cleanUser(p.me || '');
+    meta.target = { id: p.id, url: p.url };
+    out[K.meta(sid)] = meta; out[K.seen(sid)] = {};
+    names.push(meta.name);
+  });
+  const msg = $('autoSessMsg');
+  if (names.length) {
+    out[K.index] = idxObj();
+    chrome.storage.local.set(out);
+    if (msg) { msg.style.color = '#7ee787'; msg.textContent = `نشست خودکار ساخته شد: «${names.join('»، «')}» (${new Date().toLocaleTimeString('fa-IR')})`; }
+  }
+}
+// دکمه‌ی دستی: اگر تب فعلی پروفایل خودم است همان‌جا چک می‌کند؛ وگرنه پروفایل را در تب جدید باز می‌کند، چک می‌کند و تب را می‌بندد
+function waitTabComplete(tabId, ms) {
+  return new Promise(resolve => {
+    let fin = false;
+    const done = v => { if (fin) return; fin = true; chrome.tabs.onUpdated.removeListener(lis); clearTimeout(tm); resolve(v); };
+    const lis = (id, info) => { if (id === tabId && info.status === 'complete') done(true); };
+    chrome.tabs.onUpdated.addListener(lis);
+    const tm = setTimeout(() => done(false), ms || 25000);
+    chrome.tabs.get(tabId, t => { if (!chrome.runtime.lastError && t && t.status === 'complete') done(true); });
+  });
+}
+function askScanOwn(tabId) {
+  return new Promise(resolve => {
+    const msg = { type: 'scanOwnPosts' };
+    chrome.tabs.sendMessage(tabId, msg, res => {
+      if (chrome.runtime.lastError || !res) {
+        chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] })
+          .then(() => setTimeout(() => chrome.tabs.sendMessage(tabId, msg, r2 => { void chrome.runtime.lastError; resolve(r2 || null); }), 500))
+          .catch(() => resolve(null));
+        return;
+      }
+      resolve(res);
+    });
+  });
+}
+$('autoSessNow').onclick = async () => {
+  const btn = $('autoSessNow'), msg = $('autoSessMsg');
+  const say = (t, ok) => { msg.style.color = ok ? '#7ee787' : '#ff8a8a'; msg.textContent = t; };
+  btn.disabled = true;
+  let opened = null;
+  try {
+    const my = ((await chrome.storage.local.get('xec_my_handle')).xec_my_handle || '').trim();
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    let path = '';
+    try { const u = new URL((tab && tab.url) || ''); if (/(^|\.)(x|twitter)\.com$/i.test(u.hostname)) path = u.pathname.replace(/\/+$/, ''); } catch (e) {}
+    let tabId = null;
+    if (my && path.toLowerCase() === '/' + my.toLowerCase()) tabId = tab.id;
+    else if (my) {
+      say('در حال باز کردن پروفایل خودت…', true);
+      opened = await chrome.tabs.create({ url: 'https://x.com/' + my, active: true });
+      await waitTabComplete(opened.id, 25000);
+      tabId = opened.id;
+    } else { say('هنوز یوزرنیم حسابت شناسایی نشده؛ یک بار صفحه‌ی X را باز کن (و Refresh بزن) و دوباره امتحان کن.', false); return; }
+    say('در حال بررسی تویت‌های پروفایل…', true);
+    const res = await askScanOwn(tabId);
+    if (!res) say('ارتباط با صفحه برقرار نشد؛ صفحه‌ی X را Refresh کن و دوباره امتحان کن.', false);
+    else if (!res.ok) say('این تب پروفایل خودت نیست یا هنوز بارگذاری نشده است.', false);
+    else if (!res.count) say('تویت جدیدی پیدا نشد (فقط تویت‌های بعد از روشن شدن قابلیت، یا ۲۴ ساعت اخیر، و بدون ریپست و سنجاق).', true);
+    else say(`${res.count} تویت جدید پیدا شد؛ نشستش ساخته می‌شود.`, true);
+  } catch (e) {
+    say('خطا: ' + ((e && e.message) || e), false);
+  } finally {
+    if (opened && opened.id != null) chrome.tabs.remove(opened.id, () => { void chrome.runtime.lastError; });
+    btn.disabled = false;
+  }
+};
+$('autoSessToggle').addEventListener('change', e => {
+  settings.autoSess = e.target.checked;
+  if (settings.autoSess) settings.autoSessSince = Date.now(); // تویت‌های قدیمی دوباره ساخته نشوند
+  chrome.storage.local.set({ xec_settings: settings });
+});
+
+// حالت فقط مترجم: همه‌ی بخش‌های دیگر (در پنل و در صفحه‌ی X) خاموش می‌شوند؛ کارهای در حال اجرا هم متوقف می‌شوند
+$('translatorOnly').addEventListener('change', e => {
+  settings.translatorOnly = e.target.checked;
+  if (settings.translatorOnly) {
+    if (auto.running) auto.stop = true;
+    if (typeof scanAll !== 'undefined' && scanAll.running) scanAll.stop = true;
+    if (runningSid) toTab(runningSid, { type: 'stopScroll' }, () => { runningSid = null; renderAll(); });
+  }
+  applyTranslatorOnly();
+  chrome.storage.local.set({ xec_settings: settings });
+});
+$('toAssist').addEventListener('change', e => {
+  settings.assist = e.target.checked;
+  $('assistToggle').checked = e.target.checked;
+  chrome.storage.local.set({ xec_settings: settings });
+});
+
 // ---------- storage ----------
 function newId() { return 's' + Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36); }
 
@@ -937,7 +1060,8 @@ function load() {
     avatars = all.xec_avatars || {};
     statsMap = all.xec_stats || {};
     firstMap = all.xec_s_first || {};
-    settings = Object.assign({ showBar: true, assist: true }, all.xec_settings || {});
+    settings = Object.assign({ showBar: true, assist: true, autoSess: true }, all.xec_settings || {});
+    if (settings.autoSess !== false && !settings.autoSessSince) { settings.autoSessSince = Date.now(); chrome.storage.local.set({ xec_settings: settings }); } // فقط تویت‌هایی که از این لحظه به بعد زده می‌شوند
     typingTs = (all.xec_typing || {}).ts || 0;
     fullUnlocked = !!all.xec_full_ok;
     orgMeta = Object.assign(defOrg(), all.xec_org_meta || {});
@@ -980,6 +1104,8 @@ function load() {
     syncOrganic();
     ensureOrder();
     renderAll();
+    $('autoSessToggle').checked = settings.autoSess !== false;
+    if ((all.xec_newposts || []).length) consumeNewPosts(all.xec_newposts);
   });
 }
 chrome.storage.local.onChanged.addListener(load);
@@ -999,7 +1125,6 @@ function migrate(all) {
 }
 
 $('addSession').onclick = () => {
-  if (order.length >= MAX) return;
   const sid = newId();
   counter++;
   order.unshift(sid); // نشست جدیدتر اول لیست می‌آید
@@ -1164,42 +1289,134 @@ function checkPostFor(sid, tg, cb) {
 // اگر تب فعال پست هدف نیست، خودش لینک پست را در تب جدید باز می‌کند، POST_LOAD_WAIT_MS صبر می‌کند و بعد ادامه می‌دهد
 const POST_LOAD_WAIT_MS = 15000; // ۱۵ ثانیه (۵ + ۵ + ۵ ثانیه‌ی اضافه)؛ برای تغییر زمان فقط این عدد را عوض کن
 const openingPost = {};
-function ensurePostFor(sid, tg, cb) {
-  if (openingPost[sid]) return; // کلیک پشت‌سرهم، وسط انتظار
+function ensurePostFor(sid, tg, cb, fail) {
+  const bad = (msg, why) => { setStatus(sid, msg); if (fail) fail(why || msg); };
+  if (openingPost[sid]) { if (fail) fail('در حال باز کردن پست'); return; } // کلیک پشت‌سرهم، وسط انتظار
   chrome.tabs.query({ active: true, lastFocusedWindow: true }, tabs => {
     const u = (tabs[0] && tabs[0].url) || '';
-    if (/^https:\/\/(x|twitter)\.com\//.test(u) && u.includes('/status/' + tg.id)) { setStatus(sid, ''); cb(); return; }
+    if (/^https:\/\/(x|twitter)\.com\//.test(u) && u.includes('/status/' + tg.id)) { setStatus(sid, ''); cb(null); return; }
     let url = String(tg.url || '').trim();
     if (!/^https?:\/\//i.test(url)) url = /(x|twitter)\.com\//i.test(url) ? 'https://' + url.replace(/^\/+/, '') : '';
-    if (!url) { setStatus(sid, 'لینک کامل پست هدف ثبت نشده؛ اول وارد همان پست شو، بعد دکمه را بزن.'); return; }
+    if (!url) { bad('لینک کامل پست هدف ثبت نشده؛ اول وارد همان پست شو، بعد دکمه را بزن.', 'لینک کامل پست ثبت نشده'); return; }
     openingPost[sid] = true;
     setStatus(sid, `پست هدف باز شد؛ ${POST_LOAD_WAIT_MS / 1000} ثانیه صبر می‌کنم تا کامل بارگذاری شود…`);
     chrome.tabs.create({ url, active: true }, tab => {
-      if (!tab) { openingPost[sid] = false; setStatus(sid, 'باز کردن تب ممکن نشد.'); return; }
+      if (!tab) { openingPost[sid] = false; bad('باز کردن تب ممکن نشد.'); return; }
       setTimeout(() => {
         openingPost[sid] = false;
         chrome.tabs.get(tab.id, t => {
-          if (chrome.runtime.lastError || !t) { setStatus(sid, 'تب پست بسته شد؛ اسکن شروع نشد.'); return; }
+          if (chrome.runtime.lastError || !t) { bad('تب پست بسته شد؛ اسکن شروع نشد.'); return; }
           // اگر وسط انتظار تب دیگری فعال شد، برگرد به تب پست تا اسکن روی همین تب اجرا شود
-          chrome.tabs.update(tab.id, { active: true }, () => { void chrome.runtime.lastError; setStatus(sid, ''); cb(); });
+          chrome.tabs.update(tab.id, { active: true }, () => { void chrome.runtime.lastError; setStatus(sid, ''); cb(t); });
         });
       }, POST_LOAD_WAIT_MS);
     });
   });
 }
-function runRound(sid, n) {
-  ensurePostFor(sid, S[sid].meta.target, () => {
+function runRound(sid, n, opts) {
+  opts = opts || {};
+  ensurePostFor(sid, S[sid].meta.target, tab => {
     const m = S[sid].meta;
     m.round = { n, pastes: m.pastes };
     chrome.storage.local.set({ [K.meta(sid)]: m }, () => {
-      toTab(sid, { type: 'startScroll', sessionId: sid, speed: +$('speed').value, fromTop: true, targetId: m.target.id }, res => {
+      toTab(sid, { type: 'startScroll', sessionId: sid, speed: opts.speed || +$('speed').value, fromTop: true, targetId: m.target.id }, res => {
         if (res && res.ok) runningSid = sid;
         else { runningSid = null; if (res && res.error === 'wrong_post') setStatus(sid, 'تب فعال، پست هدف نیست.'); }
         renderAll();
+        if (opts.onStart) opts.onStart(!!(res && res.ok), tab || null, res);
       });
+    });
+  }, opts.onFail);
+}
+
+// ---------- اسکن همه: نشست‌های تیک‌خورده یکی‌یکی، با فاصله و آهسته‌تر از حالت دستی ----------
+const scanAll = { running: false, stop: false, text: '' };
+const scanAllCfg = () => Object.assign({ min: 45, max: 90, pct: 60 }, (ui.cfg && ui.cfg.scanAll) || {});
+const tabAlive = id => new Promise(r => chrome.tabs.get(id, t => r(!chrome.runtime.lastError && !!t)));
+const closeTab = id => chrome.tabs.remove(id, () => { void chrome.runtime.lastError; });
+function setScanAllText(t) { scanAll.text = t; const el = $('saStatus'); if (el) el.textContent = t; }
+function renderScanAll() {
+  if (!$('saStart')) return;
+  const cfg = scanAllCfg();
+  [['saMin', cfg.min], ['saMax', cfg.max], ['saPct', cfg.pct]].forEach(([id, v]) => { const el = $(id); if (document.activeElement !== el) el.value = v; });
+  $('saSpd').textContent = `(حدود ${Math.max(60, Math.round(+$('speed').value * cfg.pct / 100))} px/s)`;
+  $('saCount').textContent = `${order.filter(sid => S[sid] && S[sid].meta.inAll).length} نشست از ${order.length} نشست انتخاب شده است.`;
+  $('saStart').disabled = scanAll.running || runningSid !== null;
+  $('saStop').disabled = !scanAll.running;
+  $('saStatus').textContent = scanAll.text;
+}
+function scanSessionForAll(sid, speed) {
+  return new Promise(resolve => {
+    const m = S[sid].meta;
+    const n = m.round.n === 0 ? 1 : (m.pastes !== m.round.pastes ? m.round.n + 1 : m.round.n); // مثل «شروع» برای نشست تازه و «ادامه» برای بقیه
+    runRound(sid, n, {
+      speed,
+      onStart: (ok, tab, res) => resolve({ ok, tab, reason: ok ? '' : (res && res.error === 'wrong_post' ? 'تب فعال پست هدف نبود' : 'اسکن شروع نشد') }),
+      onFail: reason => resolve({ ok: false, tab: null, reason })
     });
   });
 }
+async function runScanAll() {
+  if (scanAll.running) return;
+  if (runningSid !== null) { setScanAllText('یک اسکن در حال انجام است؛ اول آن را متوقف کن.'); return; }
+  if (auto.running) { setScanAllText('یک اجرای خودکار دیگر در حال انجام است؛ اول آن را متوقف کن.'); return; }
+  const sids = order.filter(sid => S[sid] && S[sid].meta.inAll);
+  if (!sids.length) { setScanAllText('هیچ نشستی تیک «اسکن همه» ندارد.'); return; }
+  const cfg = scanAllCfg();
+  const speed = Math.max(60, Math.round(+$('speed').value * cfg.pct / 100));
+  scanAll.running = true; scanAll.stop = false;
+  renderAll();
+  let ok = 0; const bad = [];
+  try {
+    for (let i = 0; i < sids.length && !scanAll.stop; i++) {
+      const sid = sids[i], m = S[sid] && S[sid].meta;
+      if (!m) continue;
+      const head = `نشست ${i + 1} از ${sids.length}: «${m.name}»`;
+      if (!m.target || !m.me) { bad.push(`${m.name} (یوزرنیم یا لینک ثبت نشده)`); continue; }
+      setScanAllText(head + ' — پست باز می‌شود و برای بارگذاری صبر می‌کنم…');
+      const r = await scanSessionForAll(sid, speed);
+      if (!r.ok) { bad.push(`${m.name} (${r.reason})`); if (r.tab) closeTab(r.tab.id); }
+      else {
+        setScanAllText(head + ' — در حال اسکن (آهسته)…');
+        const t0 = Date.now();
+        while (runningSid === sid) {
+          if (scanAll.stop) { toTab(sid, { type: 'stopScroll' }); runningSid = null; break; }
+          if (r.tab && !(await tabAlive(r.tab.id))) { runningSid = null; break; } // تب بسته شد
+          if (Date.now() - t0 > 25 * 60 * 1000) { toTab(sid, { type: 'stopScroll' }); runningSid = null; break; }
+          await sleepMs(1500);
+        }
+        renderAll();
+        if (!scanAll.stop) ok++;
+        if (r.tab) closeTab(r.tab.id);
+      }
+      if (i < sids.length - 1 && !scanAll.stop) {
+        const gap = Math.round(cfg.min + Math.random() * Math.max(0, cfg.max - cfg.min));
+        for (let t = gap; t > 0 && !scanAll.stop; t--) { setScanAllText(`${head} تمام شد؛ ${t} ثانیه تا نشست بعدی…`); await sleepMs(1000); }
+      }
+    }
+  } finally {
+    const stopped = scanAll.stop;
+    scanAll.running = false; scanAll.stop = false;
+    setScanAllText((stopped ? 'متوقف شد' : 'اسکن همه تمام شد') + `؛ ${ok} نشست اسکن شد.` + (bad.length ? ' رد شد: ' + bad.join('، ') : ''));
+    renderAll();
+  }
+}
+$('saStart').onclick = runScanAll;
+$('saStop').onclick = () => { scanAll.stop = true; setScanAllText('در حال توقف…'); };
+['saMin', 'saMax', 'saPct'].forEach(id => $(id).addEventListener('change', () => {
+  let min = Math.min(3600, Math.max(5, parseInt($('saMin').value, 10) || 45));
+  let max = Math.min(3600, Math.max(5, parseInt($('saMax').value, 10) || 90));
+  if (max < min) max = min;
+  const pct = Math.min(100, Math.max(20, parseInt($('saPct').value, 10) || 60));
+  ui.cfg = ui.cfg || {}; ui.cfg.scanAll = { min, max, pct }; saveUi();
+}));
+function scanAllTickAll(v) {
+  const out = {};
+  order.forEach(sid => { if (S[sid]) { S[sid].meta.inAll = v; out[K.meta(sid)] = S[sid].meta; } });
+  chrome.storage.local.set(out);
+}
+$('saAll').onclick = () => scanAllTickAll(true);
+$('saNone').onclick = () => scanAllTickAll(false);
 
 $('speed').oninput = () => {
   $('spd').textContent = $('speed').value;

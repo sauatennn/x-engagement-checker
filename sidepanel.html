@@ -46,6 +46,9 @@
   .pane{display:flex;flex-direction:column;gap:10px}
   [hidden]{display:none !important}
   .brname{direction:ltr;unicode-bidi:plaintext}
+  body.to-only .tabs, body.to-only #paneS, body.to-only #paneLinks, body.to-only #paneNon, body.to-only #paneOrg, body.to-only #paneBridge, body.to-only #speedWrap, body.to-only #gemAutoRow{display:none !important}
+  .shead .inallw{display:flex;align-items:center;gap:3px;font-size:11px;white-space:nowrap;color:#ff9f43;cursor:pointer}
+  .shead .inallw input{width:auto;margin:0}
   /* بخش‌های کشویی */
   details.fold{border:1px solid #ff9f43;border-radius:10px;background:#192734}
   details.fold>summary{cursor:pointer;list-style:none;padding:8px;font-size:13px;font-weight:bold;color:#ff9f43;display:flex;align-items:center;justify-content:space-between;gap:6px;user-select:none}
@@ -110,6 +113,13 @@
   <h2>X Engagement Checker <span id="verTag" style="font-size:11px;color:#71808c;font-weight:normal"></span></h2>
   <div id="verBanner" class="box" style="border-color:#e0245e;color:#ff8a8a;font-size:12px;line-height:1.8" hidden></div>
 
+  <!-- حالت فقط مترجم -->
+  <div class="box" id="toBox" style="border-color:#ff9f43">
+    <label class="chk"><input type="checkbox" id="translatorOnly"> حالت «فقط مترجم»: با روشن شدنش همه‌ی بخش‌های دیگر اکستنشن خاموش می‌شود و فقط کادر ترجمه و خلاصه (با کلیک روی دکمه‌ی ریپلای) فعال می‌ماند.</label>
+    <div class="hint" id="toHint" hidden>حالت فقط مترجم روشن است: لیست‌ها، اسکن و اسکرول، باز کردن خودکار پروفایل و لینک، ساخت و ثبت ریپلای، شمارش تعامل، ساخت خودکار نشست، پل و نوار بررسی خاموش‌اند. برای استفاده از آنها این تیک را بردار.</div>
+    <label class="chk" id="toAssistRow" hidden><input type="checkbox" id="toAssist"> کادر کمکی ریپلای (ترجمه و خلاصه با کلیک روی دکمه‌ی ریپلای)</label>
+  </div>
+
   <!-- Gemini: کشو -->
   <div class="box">
     <div class="head">
@@ -121,7 +131,7 @@
       <input type="password" id="gemKey" placeholder="AIza...">
       <div class="hint">نام مدل‌ها (با کاما جدا کن): از اولی شروع می‌شود و اگر خطا داد (مثلاً شلوغی یا نبودن مدل)، مدل بعدی امتحان می‌شود. بهتر است جدیدترین اول باشد. «تست کلید» لیست مدل‌های موجود را نشان می‌دهد:</div>
       <textarea id="gemModel" style="height:52px;direction:ltr;text-align:left" placeholder="gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite"></textarea>
-      <label class="chk"><input type="checkbox" id="gemAuto"> با کلیک روی یوزرنیم، ریپلای خودکار ساخته شود</label>
+      <label class="chk" id="gemAutoRow"><input type="checkbox" id="gemAuto"> با کلیک روی یوزرنیم، ریپلای خودکار ساخته شود</label>
       <div class="hint">قوانین ساخت ریپلای:</div>
       <textarea id="gemRules" style="height:110px" placeholder="مثلاً: به انگلیسی بنویس، حداکثر ۲ جمله، لحن دوستانه، یک نکته مفید اضافه کن، هشتگ نگذار..."></textarea>
       <div class="row">
@@ -133,7 +143,7 @@
     </div>
   </div>
 
-  <div>
+  <div id="speedWrap">
     <div class="speed">سرعت اسکرول: <span id="spd">360</span> px/s</div>
     <input type="range" id="speed" min="100" max="1500" step="20" value="360">
   </div>
@@ -289,6 +299,20 @@
   <!-- غیر ارگانیک -->
   <div id="paneNon" class="pane">
     <div class="row" style="margin-top:0"><button id="addSession" class="green">+ نشست</button></div>
+    <label class="chk"><input type="checkbox" id="autoSessToggle"> ساخت خودکار نشست برای تویت جدید من: وقتی پروفایل خودم باز است، اول که باز شد و بعد هر ۵ دقیقه چک می‌شود و برای تویت تازه‌ام نشستی با نام «۳ کلمه‌ی اول تویت»، لینک تویت و یوزرنیم من ساخته می‌شود. اگر تیک خاموش باشد، فقط با دکمه‌ی زیر (دستی) انجام می‌شود.</label>
+    <div class="row"><button id="autoSessNow" class="gray">بررسی تویت جدید من (دستی)</button></div>
+    <div class="hint" id="autoSessMsg"></div>
+    <details class="fold" id="foldScanAll"><summary>اسکن همه (با فاصله، آهسته‌تر از حالت دستی)</summary><div class="foldbody">
+      <div class="box">
+        <div class="hint">نشست‌هایی که در سربرگشان تیک «اسکن همه» دارند یکی‌یکی اسکن می‌شوند: لینک پست در تب جدید باز می‌شود، تا بارگذاری کامل صبر می‌کند، آهسته‌تر از حالت دستی اسکن می‌کند، تب را می‌بندد، بین نشست‌ها فاصله می‌اندازد و سراغ بعدی می‌رود. در این مدت پنل باید باز بماند و تب اسکن را عوض نکنی.</div>
+        <div class="row" style="align-items:center;flex-wrap:wrap;gap:6px">فاصله بین نشست‌ها: <input type="number" id="saMin" min="5" max="3600" style="width:72px"> تا <input type="number" id="saMax" min="5" max="3600" style="width:72px"> ثانیه</div>
+        <div class="row" style="align-items:center;flex-wrap:wrap;gap:6px">سرعت اسکرول نسبت به حالت دستی: <input type="number" id="saPct" min="20" max="100" style="width:72px"> ٪ <span class="n" id="saSpd"></span></div>
+        <div class="row"><button id="saAll" class="gray">تیک همه‌ی نشست‌ها</button><button id="saNone" class="gray">برداشتن همه‌ی تیک‌ها</button></div>
+        <div class="stats" id="saCount" style="color:#e7e9ea"></div>
+        <div class="row"><button id="saStart" class="green">شروع اسکن همه</button><button id="saStop" class="red" disabled>توقف</button></div>
+        <div class="hint" id="saStatus"></div>
+      </div>
+    </div></details>
     <div id="sessions" class="pane"></div>
   </div>
 
