@@ -28,6 +28,9 @@ let sMeta = defS();   // پوشه S: محیط کاملاً جدا از بقیه 
 let sQuery = '';
 const saveS = () => chrome.storage.local.set({ xec_s_meta: sMeta });
 let orgQuery = ''; // عبارت جستجو در لیست ارگانیک
+let orgFilter = { lamp: '', type: '', last: '' }; // فیلترهای لیست ارگانیک
+let bk = {}; // وضعیت پشتیبان‌گیری (xec_backup)
+const DAY = 864e5;
 let orgIn = {};        // کاربر -> { postId: زمان کامنت }
 
 const defMeta = n => ({ name: 'نشست ' + n, collapsed: false, me: '', target: null, links: {}, clicked: {}, round: { n: 0, pastes: 0 }, pastes: 0, paste: null });
@@ -138,7 +141,7 @@ function openUser(name, quote) {
     if (tab) {
       // همیشه فلو ساخته می‌شود تا اواتار (یک بار) ذخیره شود؛ ریپلای فقط اگر quote=true باشد
       const skipWhy = (quote && !wantQuote) ? (!gem.key ? 'کلید Gemini وارد نشده است (کشوی بالای پنل).' : 'تیک «ساخت خودکار ریپلای» خاموش است.') : '';
-      const fl = { tabId: tab.id, user: name, step: 'profile', ts: Date.now(), me: orgMeta.me || '', quote: wantQuote, skipWhy };
+      const fl = { tabId: tab.id, user: name, step: 'profile', ts: Date.now(), me: orgMeta.me || '', quote: wantQuote, skipWhy, note: ((orgMeta.users[k] || {}).note || '') };
       // کلید قدیمی هم نوشته می‌شود تا اگر اکستنشن Reload نشده بود (اسکریپت قدیمی) باز هم کار کند
       chrome.storage.local.set({ ['xec_flow_' + tab.id]: fl, xec_flow: fl });
     }
@@ -224,7 +227,8 @@ function syncOrganic() {
     const { meta, seen } = S[sid];
     const meS = (meta.me || '').toLowerCase();
     Object.keys(seen).forEach(k => {
-      if (k === meS || k === meOrg || orgMeta.users[k] || (orgMeta.removed || {})[k]) return;
+      if (k === meS || k === meOrg || orgMeta.users[k] || (orgMeta.removed || {})[k] || (orgMeta.archived || {})[k]) return;
+      if (orgMeta.autoAdd === false) return; // افزودن خودکار خاموش است؛ این کاربران در «پیشنهاد افراد جدید» می‌آیند
       const e = entry(sid, k);
       if (e.status === 'organic') {
         orgMeta.users[k] = { name: e.name, added: Date.now(), smart: false, star: false, clickDays: [] };
@@ -621,8 +625,9 @@ function renderOrg() {
 
   const wid = weekId(Date.now());
   const keys = sortedOrgKeys();
-  const shownKeys = orgQuery ? keys.filter(k => orgMeta.users[k].name.toLowerCase().includes(orgQuery)) : keys;
-  $('orgCount').textContent = orgQuery ? '(' + shownKeys.length + ' از ' + keys.length + ')' : '(' + keys.length + ')';
+  const filtering = !!(orgQuery || orgFilter.lamp || orgFilter.type || orgFilter.last);
+  const shownKeys = filtering ? keys.filter(k => orgPass(k, wid)) : keys;
+  $('orgCount').textContent = filtering ? '(' + shownKeys.length + ' از ' + keys.length + ')' : '(' + keys.length + ')';
   $('orgGemAuto').checked = gem.auto !== false;
   $('barToggle').checked = settings.showBar !== false;
   $('assistToggle').checked = settings.assist !== false;
@@ -630,7 +635,7 @@ function renderOrg() {
     : (gem.auto === false ? '⚠ ساخت ریپلای خاموش است: تیک «با کلیک روی یوزرنیم، ریپلای خودکار ساخته شود» را همین‌جا (یا در کشوی بالای پنل) روشن کن.' : '');
 
   fill($('orgList'), el => {
-    if (!shownKeys.length) { el.innerHTML = '<div class="empty">' + (orgQuery ? 'کاربری با این نام پیدا نشد' : 'موردی نیست') + '</div>'; return; }
+    if (!shownKeys.length) { el.innerHTML = '<div class="empty">' + (filtering ? 'کاربری با این جستجو یا فیلتر پیدا نشد' : 'موردی نیست') + '</div>'; return; }
     shownKeys.forEach(k => {
       const u = orgMeta.users[k];
       const their = theirCount(k, wid);
@@ -701,7 +706,18 @@ function renderOrg() {
       dEl.title = dn + ' روز در لیست | ' + (lastTs ? 'آخرین کامنت او ' + sinceDays + ' روز پیش' : 'هنوز کامنتی از او ثبت نشده');
 
       // ترتیب از چپ به راست: روزها | اواتار | یوزرنیم | شمارش | چراغ | S | ستاره‌ها | خاموش | ×
-      row.append(dEl, av, nameCell(a, k), cnt, lamp, lblS, stars, lblO, x);
+      const nc = nameCell(a, k);
+      if (u.note) { const nn = document.createElement('div'); nn.className = 'meta'; nn.style.color = '#ff9f43'; nn.textContent = '✎ ' + u.note; nc.appendChild(nn); }
+      const nb = document.createElement('button'); nb.className = 'nb' + (u.note ? ' has' : ''); nb.textContent = '✎';
+      nb.title = u.note ? 'یادداشت: ' + u.note : 'افزودن یادداشت (در ساخت ریپلای استفاده می‌شود)';
+      nb.addEventListener('click', () => {
+        const v = prompt('یادداشت درباره‌ی @' + u.name + ' (یک خط؛ خالی = حذف):', u.note || '');
+        if (v === null) return;
+        const t = v.replace(/\s+/g, ' ').trim().slice(0, 200);
+        if (t) u.note = t; else delete u.note;
+        saveOrg();
+      });
+      row.append(dEl, av, nc, cnt, lamp, lblS, stars, nb, lblO, x);
       el.appendChild(row);
     });
   });
@@ -714,6 +730,7 @@ function renderOrg() {
 
   renderAuto();
   renderWeeks(wid, keys);
+  renderOrgTools();
 }
 
 function renderWeeks(curWid, keys) {
@@ -802,7 +819,7 @@ function bindFold(det, key) {
   });
 }
 function syncFolds() {
-  [['foldS', 'S'], ['foldOrg', 'org'], ['foldScanAll', 'scanall']].forEach(([id, key]) => {
+  [['foldS', 'S'], ['foldOrg', 'org'], ['foldScanAll', 'scanall'], ['foldTo', 'to'], ['foldDebt', 'debt'], ['foldSug', 'sug'], ['foldRep', 'rep'], ['foldMaint', 'maint']].forEach(([id, key]) => {
     const det = $(id); if (!det) return;
     bindFold(det, key);
     const want = !!(ui.fold && ui.fold[key]);
@@ -815,8 +832,15 @@ function applyTranslatorOnly() {
   document.body.classList.toggle('to-only', on);
   $('translatorOnly').checked = on;
   $('toHint').hidden = !on;
+  $('toTag').textContent = on ? 'فقط مترجم: روشن' : '';
   $('toAssistRow').hidden = !on;
   $('toAssist').checked = settings.assist !== false;
+  $('spaceTrigger').checked = !!settings.spaceTrigger;
+  $('onDemandInject').checked = !!settings.onDemandInject;
+  $('onDemandInject').disabled = !settings.spaceTrigger;
+  const eff = !!(settings.translatorOnly && settings.spaceTrigger && settings.onDemandInject);
+  $('odHint').textContent = eff ? 'فعال است: اسکریپت اکستنشن روی صفحه‌های X بارگذاری نمی‌شود و فقط با Alt+T تزریق می‌شود (میانبر را از chrome://extensions/shortcuts می‌توانی عوض کنی). صفحه‌های بازِ X را یک‌بار Refresh کن.'
+    : (settings.onDemandInject ? 'ذخیره شد، ولی فقط وقتی اثر می‌کند که «حالت فقط مترجم» و تیک Space هر دو روشن باشند. تا آن موقع اسکریپت مثل همیشه بارگذاری می‌شود تا بخش‌های دیگر اکستنشن کار کنند.' : '');
 }
 function renderAll() {
   applyTranslatorOnly();
@@ -1032,11 +1056,245 @@ $('translatorOnly').addEventListener('change', e => {
   applyTranslatorOnly();
   chrome.storage.local.set({ xec_settings: settings });
 });
+$('spaceTrigger').addEventListener('change', e => { settings.spaceTrigger = e.target.checked; chrome.storage.local.set({ xec_settings: settings }); });
+$('onDemandInject').addEventListener('change', e => { settings.onDemandInject = e.target.checked; applyTranslatorOnly(); chrome.storage.local.set({ xec_settings: settings }); });
 $('toAssist').addEventListener('change', e => {
   settings.assist = e.target.checked;
   $('assistToggle').checked = e.target.checked;
   chrome.storage.local.set({ xec_settings: settings });
 });
+
+// ---------- ابزارهای پوشه ارگانیک: بدهی تعامل، پیشنهاد، گزارش هفتگی، آرشیو، پشتیبان‌گیری ----------
+const lastMineDay = k => { const d = ((orgMeta.users[k] || {}).clickDays || []).slice().sort(); return d.length ? d[d.length - 1] : ''; };
+const agoText = ts => { const d = Math.floor((Date.now() - ts) / DAY); return d <= 0 ? 'امروز' : d + ' روز پیش'; };
+function orgPass(k, wid) { // جستجو و فیلترهای لیست ارگانیک
+  const u = orgMeta.users[k];
+  if (orgQuery && !u.name.toLowerCase().includes(orgQuery)) return false;
+  const f = orgFilter;
+  if (f.lamp) { const t = theirCount(k, wid); if ((t === 0 ? 'l0' : t < 3 ? 'l1' : 'l2') !== f.lamp) return false; }
+  if (f.type === 'smart' && !u.smart) return false;
+  if (f.type === 'star' && starLevel(u) === 0) return false;
+  if (f.type === 'nostar' && starLevel(u) > 0) return false;
+  if (f.last) { const ts = lastCommentTs(k); const d = ts ? (Date.now() - ts) / DAY : Infinity; if (f.last === 'old' ? d <= 30 : d > +f.last) return false; }
+  return true;
+}
+[['fLamp', 'lamp'], ['fType', 'type'], ['fLast', 'last']].forEach(([id, key]) => $(id).addEventListener('change', e => { orgFilter[key] = e.target.value; renderOrg(); }));
+
+function miniRow(k, u, why, btns) { // یک سطر کوچک: اواتار، یوزرنیم (باز می‌شود)، توضیح، دکمه‌ها
+  const row = document.createElement('div'); row.className = 'mini';
+  const av = avatars[k] ? Object.assign(document.createElement('img'), { src: avatars[k], alt: '' }) : document.createElement('span');
+  av.className = 'av';
+  const tx = document.createElement('div'); tx.className = 'tx';
+  const a = document.createElement('a'); a.href = 'https://x.com/' + u.name; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '@' + u.name;
+  if (orgMeta.users[k]) a.addEventListener('click', ev => { ev.preventDefault(); if (!u.off) openUser(u.name, true); });
+  const w = document.createElement('div'); w.className = 'why'; w.textContent = why;
+  tx.append(a, w);
+  if (u.note) { const n = document.createElement('div'); n.className = 'why'; n.style.color = '#ff9f43'; n.textContent = '✎ ' + u.note; tx.appendChild(n); }
+  row.append(av, tx);
+  (btns || []).forEach(b => row.appendChild(b));
+  return row;
+}
+const miniBtn = (text, cls, fn) => { const b = document.createElement('button'); b.className = cls || 'gray'; b.textContent = text; b.addEventListener('click', fn); return b; };
+
+// ۱) بدهی تعامل
+function debtCompute() {
+  const today = dayStr(new Date());
+  const pending = [];
+  Object.keys(orgMeta.users).forEach(k => {
+    const u = orgMeta.users[k];
+    if (u.off || clickedToday(k)) return;
+    const lt = lastCommentTs(k); if (!lt) return;
+    const mine = lastMineDay(k);
+    if (mine && mine >= dayStr(new Date(lt))) return; // بعد از آخرین کامنتش به او تعامل کرده‌ام
+    pending.push({ k, u, lt, tier: tierOf(k) });
+  });
+  pending.sort((a, b) => a.tier - b.tier || b.lt - a.lt);
+  let snap = orgMeta.debtSnap, changed = false;
+  if (!snap || snap.day !== today) { snap = orgMeta.debtSnap = { day: today, ids: [] }; changed = true; }
+  pending.forEach(p => { if (!snap.ids.includes(p.k)) { snap.ids.push(p.k); changed = true; } });
+  if (changed && Object.keys(orgMeta.users).length) saveOrg();
+  const pend = new Set(pending.map(p => p.k));
+  const ids = snap.ids.filter(k => orgMeta.users[k]);
+  return { pending, total: ids.length, done: ids.filter(k => !pend.has(k)).length };
+}
+function renderDebt() {
+  const d = debtCompute();
+  $('debtTag').textContent = d.pending.length ? d.pending.length + ' نفر' : '';
+  $('debtBar').style.width = (d.total ? Math.round(d.done / d.total * 100) : 100) + '%';
+  $('debtProg').textContent = d.total ? `امروز ${d.done} از ${d.total} نفر انجام شد` + (d.pending.length ? ` — ${d.pending.length} نفر مانده` : ' ✓') : 'امروز بدهی تعاملی نیست ✓';
+  fill($('debtList'), el => {
+    if (!d.pending.length) { el.innerHTML = '<div class="empty">کسی منتظر تعامل تو نیست.</div>'; return; }
+    d.pending.slice(0, 25).forEach(p => {
+      const lv = starLevel(p.u);
+      el.appendChild(miniRow(p.k, p.u, 'آخرین کامنت او: ' + agoText(p.lt) + (p.u.smart ? ' | S' : '') + (lv ? ' | ' + '★'.repeat(lv) : ''), []));
+    });
+    if (d.pending.length > 25) { const m = document.createElement('div'); m.className = 'empty'; m.textContent = `و ${d.pending.length - 25} نفر دیگر (پایین‌تر در اولویت)`; el.appendChild(m); }
+  });
+}
+
+// ۵) پیشنهاد افراد جدید
+function suggestions() {
+  const cnt = {};
+  const meOrg = (orgMeta.me || '').toLowerCase();
+  order.forEach(sid => {
+    const { meta, seen } = S[sid]; const meS = (meta.me || '').toLowerCase();
+    Object.keys(seen).forEach(k => {
+      if (k === meS || k === meOrg || orgMeta.users[k] || (orgMeta.removed || {})[k] || (orgMeta.archived || {})[k] || (orgMeta.dismissed || {})[k]) return;
+      const e = entry(sid, k);
+      if (e.status === 'spam') return;
+      const c = cnt[k] || (cnt[k] = { name: e.name, org: 0, eng: 0 });
+      if (e.status === 'organic') c.org++; else if (e.status === 'engaged') c.eng++;
+    });
+  });
+  const out = [];
+  Object.keys(cnt).forEach(k => {
+    const c = cnt[k];
+    if (c.org >= 1) out.push({ k, name: c.name, why: `ارگانیک در ${c.org} پست`, score: 100 + c.org * 10 + c.eng });
+    else if (c.eng >= 3) out.push({ k, name: c.name, why: `غیرارگانیک، ولی در ${c.eng} پست حاضر بوده`, score: c.eng });
+  });
+  return out.sort((a, b) => b.score - a.score);
+}
+function renderSug() {
+  const list = suggestions();
+  $('sugTag').textContent = list.length ? list.length + ' نفر' : '';
+  $('orgAutoAdd').checked = orgMeta.autoAdd !== false;
+  fill($('sugList'), el => {
+    if (!list.length) { el.innerHTML = '<div class="empty">پیشنهاد تازه‌ای نیست.</div>'; return; }
+    list.slice(0, 30).forEach(sg => {
+      const u = { name: sg.name };
+      el.appendChild(miniRow(sg.k, u, sg.why, [
+        miniBtn('افزودن', 'green', () => { orgMeta.users[sg.k] = { name: sg.name, added: Date.now(), smart: false, stars: [false, false, false], clickDays: [] }; saveOrg(); }),
+        miniBtn('نادیده', 'gray', () => { orgMeta.dismissed = orgMeta.dismissed || {}; orgMeta.dismissed[sg.k] = true; saveOrg(); })
+      ]));
+    });
+  });
+}
+$('orgAutoAdd').addEventListener('change', e => { orgMeta.autoAdd = e.target.checked; saveOrg(); });
+
+// ۴) گزارش هفتگی
+function buildWeekly() {
+  const now = Date.now(), ws = weekStartOf(now).getTime();
+  const cnt = (k, a, b) => Object.values(orgIn[k] || {}).filter(ts => ts >= a && ts < b).length;
+  const rows = Object.keys(orgMeta.users).map(k => {
+    const ts = Object.values(orgIn[k] || {});
+    return { k, name: orgMeta.users[k].name, last: cnt(k, ws - 7 * DAY, ws), cur: cnt(k, ws, now + 1), prev: cnt(k, ws - 21 * DAY, ws - 7 * DAY), first: ts.length ? Math.min.apply(null, ts) : 0 };
+  });
+  const lastWid = weekId(ws - 1);
+  const theirLast = rows.reduce((n, r) => n + r.last, 0);
+  const mineLast = Object.keys(orgMeta.users).reduce((n, k) => n + mineCount(k, lastWid), 0);
+  const top = rows.filter(r => r.last > 0).sort((a, b) => b.last - a.last).slice(0, 5);
+  const fresh = rows.filter(r => r.last + r.cur > 0 && r.prev === 0 && r.first >= ws - 7 * DAY);
+  const gone = rows.filter(r => r.last === 0 && r.cur === 0 && r.prev > 0);
+  const posts = {};
+  Object.keys(orgMeta.users).forEach(k => { Object.keys(orgIn[k] || {}).forEach(pid => { if (orgIn[k][pid] >= now - 14 * DAY) (posts[pid] = posts[pid] || new Set()).add(k); }); });
+  const topPosts = Object.keys(posts).map(id => ({ id, n: posts[id].size })).sort((a, b) => b.n - a.n).slice(0, 3);
+  const fa = ts => new Date(ts).toLocaleDateString('fa-IR');
+  return { range: `${fa(ws - 7 * DAY)} تا ${fa(ws - DAY)}`, theirLast, mineLast, top, fresh, gone, topPosts, me: orgMeta.me || 'i' };
+}
+function renderWeekly() {
+  const r = buildWeekly(), box = $('repBody');
+  box.textContent = '';
+  const line = (label, nodes) => { const p = document.createElement('p'); const b = document.createElement('b'); b.textContent = label; p.appendChild(b); nodes.forEach(n => p.appendChild(typeof n === 'string' ? document.createTextNode(n) : n)); box.appendChild(p); };
+  const link = (name, extra) => { const a = document.createElement('a'); a.href = 'https://x.com/' + name; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '@' + name + (extra ? ' (' + extra + ')' : ''); return a; };
+  const join = (arr, fn) => { const out = []; arr.forEach((x, i) => { if (i) out.push('، '); out.push(fn(x)); }); return out.length ? out : ['—']; };
+  line('هفته‌ی گذشته: ', [r.range]);
+  line('تعامل: ', [`کامنت‌های او برای من ${r.theirLast} | تعامل من با آن‌ها ${r.mineLast}`]);
+  line('پرتعامل‌ترین‌ها: ', join(r.top, x => link(x.name, x.last)));
+  line('تازه فعال شده‌ها: ', join(r.fresh, x => link(x.name)));
+  line('ناپدید شده‌ها (قبلاً فعال، حالا ساکت): ', join(r.gone, x => link(x.name)));
+  line('پست‌هایی که بیشترین تعامل ارگانیک گرفتند (۱۴ روز اخیر): ', join(r.topPosts, p => { const a = document.createElement('a'); a.href = `https://x.com/${r.me}/status/${p.id}`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = `پست …${p.id.slice(-6)} (${p.n} نفر)`; return a; }));
+}
+$('repCopy').onclick = () => {
+  const r = buildWeekly();
+  const names = (arr, f) => arr.length ? arr.map(f).join('، ') : '—';
+  const text = [`گزارش هفتگی (${r.range})`, `کامنت‌های او برای من: ${r.theirLast} | تعامل من: ${r.mineLast}`,
+    'پرتعامل‌ترین‌ها: ' + names(r.top, x => `@${x.name} (${x.last})`), 'تازه فعال شده‌ها: ' + names(r.fresh, x => '@' + x.name),
+    'ناپدید شده‌ها: ' + names(r.gone, x => '@' + x.name),
+    'پست‌های پرتعامل: ' + names(r.topPosts, p => `https://x.com/${r.me}/status/${p.id} (${p.n} نفر)`)].join('\n');
+  navigator.clipboard.writeText(text).then(() => { const b = $('repCopy'), o = b.textContent; b.textContent = 'کپی شد ✓'; setTimeout(() => { b.textContent = o; }, 1200); }, () => {});
+};
+function renderWeeklySafe() { try { renderWeekly(); } catch (e) { $('repBody').textContent = 'خطا در ساخت گزارش'; } }
+
+// ۶) آرشیو کاربران ساکت
+function archiveCandidates() {
+  const days = orgMeta.archiveDays || 60, now = Date.now();
+  return Object.keys(orgMeta.users).filter(k => {
+    const u = orgMeta.users[k];
+    if (now - (u.added || now) < days * DAY) return false;
+    const lt = lastCommentTs(k); if (lt && now - lt < days * DAY) return false;
+    const lm = lastMineDay(k); if (lm && now - new Date(lm + 'T00:00:00').getTime() < days * DAY) return false;
+    return true;
+  });
+}
+function archiveUsers(keys) {
+  orgMeta.archived = orgMeta.archived || {};
+  keys.forEach(k => { orgMeta.archived[k] = { user: orgMeta.users[k], orgIn: orgIn[k] || {}, at: Date.now() }; delete orgMeta.users[k]; delete orgIn[k]; });
+  orgMeta.order = (orgMeta.order || []).filter(k => orgMeta.users[k]);
+  chrome.storage.local.set({ xec_org_meta: orgMeta, xec_org_in: orgIn });
+}
+function restoreUser(k) {
+  const a = (orgMeta.archived || {})[k]; if (!a) return;
+  orgMeta.users[k] = a.user; if (a.orgIn && Object.keys(a.orgIn).length) orgIn[k] = a.orgIn;
+  delete orgMeta.archived[k];
+  chrome.storage.local.set({ xec_org_meta: orgMeta, xec_org_in: orgIn });
+}
+function orgDaily() { // روزی یک بار: آرشیو خودکار کاربران ساکت
+  const today = dayStr(new Date());
+  if (orgMeta.maintDay === today || !Object.keys(orgMeta.users || {}).length) return;
+  orgMeta.maintDay = today;
+  if (orgMeta.autoArchive !== false) { const c = archiveCandidates(); orgMeta.lastArchive = { day: today, n: c.length }; if (c.length) { archiveUsers(c); return; } }
+  saveOrg();
+}
+function renderMaint() {
+  $('arcAuto').checked = orgMeta.autoArchive !== false;
+  const dEl = $('arcDays'); if (document.activeElement !== dEl) dEl.value = orgMeta.archiveDays || 60;
+  const arch = orgMeta.archived || {}, ks = Object.keys(arch).sort((a, b) => arch[b].at - arch[a].at);
+  $('arcCount').textContent = ks.length ? '(' + ks.length + ' نفر در آرشیو)' : '';
+  $('arcHint').textContent = `الان ${archiveCandidates().length} نفر ساکت‌اند.` + (orgMeta.lastArchive && orgMeta.lastArchive.n ? ` آخرین آرشیو خودکار: ${orgMeta.lastArchive.n} نفر (${orgMeta.lastArchive.day}).` : '');
+  fill($('arcList'), el => {
+    if (!ks.length) { el.innerHTML = '<div class="empty">آرشیو خالی است.</div>'; return; }
+    ks.forEach(k => el.appendChild(miniRow(k, arch[k].user, 'آرشیو: ' + agoText(arch[k].at), [miniBtn('بازگرداندن', 'gray', () => restoreUser(k))])));
+  });
+  $('bkEnabled').checked = bk.enabled !== false;
+  const f = $('bkFolder'); if (document.activeElement !== f) f.value = bk.folder || 'XEC-Backup';
+  $('bkStatus').textContent = bk.lastStatus ? ((bk.lastOk === false ? '⚠ ' : '✓ ') + bk.lastStatus + (bk.last ? ' — ' + new Date(bk.last).toLocaleString('fa-IR') : '')) : 'هنوز پشتیبانی گرفته نشده؛ پشتیبان خودکار بعدی ساعت ۱۰ صبح است.';
+}
+$('arcAuto').addEventListener('change', e => { orgMeta.autoArchive = e.target.checked; saveOrg(); });
+$('arcDays').addEventListener('change', e => { orgMeta.archiveDays = Math.min(365, Math.max(14, parseInt(e.target.value, 10) || 60)); saveOrg(); });
+$('arcNow').onclick = () => {
+  const c = archiveCandidates();
+  if (!c.length) { alert('کاربر ساکتی پیدا نشد.'); return; }
+  if (!confirm(`${c.length} نفر به آرشیو بروند؟ (سوابقشان نگه داشته می‌شود و می‌توانی برگردانی.)`)) return;
+  archiveUsers(c);
+};
+
+// ۶) پشتیبان‌گیری
+const saveBk = patch => chrome.storage.local.get('xec_backup', r => chrome.storage.local.set({ xec_backup: Object.assign({}, r.xec_backup || {}, patch) }));
+$('bkEnabled').addEventListener('change', e => saveBk({ enabled: e.target.checked }));
+$('bkFolder').addEventListener('change', e => saveBk({ folder: e.target.value.trim() || 'XEC-Backup' }));
+$('bkNow').onclick = () => {
+  const b = $('bkNow'); b.disabled = true; $('bkStatus').textContent = 'در حال پشتیبان‌گیری…';
+  chrome.runtime.sendMessage({ type: 'xec-backup-now' }, res => { void chrome.runtime.lastError; b.disabled = false; if (!res) $('bkStatus').textContent = 'پاسخی از اکستنشن نیامد؛ دوباره امتحان کن.'; });
+};
+$('bkImport').onclick = () => $('bkFile').click();
+$('bkFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const obj = JSON.parse(await f.text());
+    if (!obj || obj.xecBackup !== 1 || !obj.data) throw new Error('این فایل، پشتیبان این اکستنشن نیست.');
+    const keys = Object.keys(obj.data).filter(k => /^(xec_|xs_)/.test(k) && !/^xec_(flow_|flow$|flowlog$|typing$|outcomes$|newposts$|backup$)/.test(k));
+    if (!confirm(`پشتیبان ${new Date(obj.createdAt).toLocaleString('fa-IR')} (${keys.length} بخش داده) بازگردانی شود؟ داده‌های فعلی هم‌نام جایگزین می‌شوند.`)) return;
+    const cur = await chrome.storage.local.get('xec_gemini');
+    const out = {}; keys.forEach(k => { out[k] = obj.data[k]; });
+    if (out.xec_gemini) out.xec_gemini = Object.assign({}, out.xec_gemini, { key: (cur.xec_gemini || {}).key || '' }); // کلید فعلی حفظ می‌شود
+    await chrome.storage.local.set(out);
+    alert('بازگردانی انجام شد.');
+  } catch (err) { alert('خطا در بازگردانی: ' + ((err && err.message) || err)); }
+});
+
+function renderOrgTools() {
+  renderDebt(); renderSug(); renderWeeklySafe(); renderMaint();
+}
 
 // ---------- storage ----------
 function newId() { return 's' + Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36); }
@@ -1067,6 +1325,7 @@ function load() {
     orgMeta = Object.assign(defOrg(), all.xec_org_meta || {});
     orgIn = all.xec_org_in || {};
     bridge = Object.assign({ sessions: [] }, all.xec_bridge || {});
+    bk = all.xec_backup || {};
     // پاکسازی فلوهای قدیمی
     const stale = Object.keys(all).filter(x => x.startsWith('xec_flow') && !((all[x] || {}).ts > Date.now() - 6 * 36e5));
     if (stale.length) chrome.storage.local.remove(stale);
@@ -1105,6 +1364,7 @@ function load() {
     ensureOrder();
     renderAll();
     $('autoSessToggle').checked = settings.autoSess !== false;
+    orgDaily();
     if ((all.xec_newposts || []).length) consumeNewPosts(all.xec_newposts);
   });
 }

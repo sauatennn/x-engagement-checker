@@ -8,10 +8,12 @@
   // «حالت فقط مترجم»: با روشن بودنش همه‌ی بخش‌های دیگر (فلوها، اسکن و اسکرول، ساخت خودکار نشست، شمارش و ثبت ریپلای، نوار بررسی) خاموش‌اند
   // و فقط کادر ترجمه/خلاصه و جایگذاری ریپلای فارسی→انگلیسی کار می‌کند.
   let TRANSLATOR_ONLY = false;
+  let SPACE_TRIGGER = false; // کادر ترجمه/خلاصه فقط با دکمه‌ی Space (داخل صفحه‌ی یک تویت) باز شود، نه با کلیک روی بالن ریپلای
   const settingsReady = new Promise(res => {
     try {
-      chrome.storage.local.get('xec_settings', r => { void chrome.runtime.lastError; TRANSLATOR_ONLY = !!((r && r.xec_settings) || {}).translatorOnly; res(); });
-      chrome.storage.onChanged.addListener(ch => { if (ch && ch.xec_settings) TRANSLATOR_ONLY = !!((ch.xec_settings.newValue) || {}).translatorOnly; });
+      const apply = s => { TRANSLATOR_ONLY = !!(s || {}).translatorOnly; SPACE_TRIGGER = !!(s || {}).spaceTrigger; };
+      chrome.storage.local.get('xec_settings', r => { void chrome.runtime.lastError; apply(r && r.xec_settings); res(); });
+      chrome.storage.onChanged.addListener(ch => { if (ch && ch.xec_settings) apply(ch.xec_settings.newValue); });
     } catch (e) { res(); }
   });
   const getStore = keys => new Promise(r => chrome.storage.local.get(keys, r));
@@ -201,6 +203,19 @@
 
   chrome.runtime.onMessage.addListener((msg, _s, reply) => {
     if (TRANSLATOR_ONLY && (msg.type === 'startScroll' || msg.type === 'scanOwnPosts')) { reply({ ok: false, error: 'translator_only' }); return; }
+    if (msg.type === 'xecAssistNow') { // میانبر Alt+T (از background)
+      if (msg.onDemand) window.__xecOnDemand = true;
+      (async () => {
+        await settingsReady;
+        const st = await getStore(['xec_settings', 'xec_gemini']);
+        if (!(st.xec_gemini || {}).key) { showBox({ title: 'ترجمه و خلاصه', fa: 'کلید Gemini ثبت نشده؛ آن را در پنل کناری (کشوی Gemini) وارد کن.', warn: true }); reply({ ok: false, reason: 'no-key' }); return; }
+        const art = pickAssistArticle();
+        if (!art) { showBox({ title: 'ترجمه و خلاصه', fa: 'اول وارد صفحه‌ی یک تویت شو (یا متن یک کامنت را انتخاب کن) و دوباره میانبر را بزن.', warn: true }); reply({ ok: false, reason: 'no-tweet' }); return; }
+        await assistReply(null, art);
+        reply({ ok: true });
+      })().catch(e => reply({ ok: false, reason: String((e && e.message) || e) }));
+      return true;
+    }
     if (msg.type === 'startScroll') {
       if (msg.targetId) targetId = String(msg.targetId);
       if (msg.mode === 'org') {
@@ -332,22 +347,16 @@
   // ---- کمک‌ها: Gemini، نتیجه‌ی ریپلای، جایگذاری در کادر ----
   const getGemCfg = async () => (await getStore('xec_gemini')).xec_gemini || {};
   // پست (تویت یا کامنت) کوتاه‌تر از ۳ خط: فقط ترجمه می‌شود، نه خلاصه. ۳ خط و بیشتر: مثل قبل (تویت خلاصه، کامنت ترجمه)
+  // «خط» بر اساس تعداد کاراکتر حساب می‌شود (نه اندازه‌ی پنجره): هر خط = CHARS_PER_LINE کاراکتر.
+  // فاصله و خط‌خالیِ پشت‌سرهم بیشتر از دو تا فقط دو کاراکتر حساب می‌شود تا متن با فاصله‌ی اضافه بزرگ‌تر از چیزی که هست حساب نشود.
   const SHORT_LINES = 3;
-  function postLineCount(art, text) {
-    try {
-      const el = art && art.querySelector('[data-testid="tweetText"]');
-      if (el) {
-        const cs = getComputedStyle(el);
-        let lh = parseFloat(cs.lineHeight);
-        if (!isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 15) * 1.35;
-        const h = el.getBoundingClientRect().height;
-        if (h > 0) return Math.max(1, Math.round(h / lh)); // تعداد خطوطی که واقعاً روی صفحه دیده می‌شود
-      }
-    } catch (e) {}
-    const t = String(text || '');
-    return Math.max(t.split(/\n+/).length, Math.ceil(t.length / 55)); // اگر اندازه‌گیری ممکن نبود: تخمین از روی طول متن
+  const CHARS_PER_LINE = 55;
+  function postCharCount(text) {
+    const s = String(text || '').replace(/\s{3,}/g, '  ').trim();
+    return Array.from(s).length; // ایموجی و حروف چندبایتی یک کاراکتر حساب می‌شوند
   }
-  const isShortPost = (art, text) => postLineCount(art, text) < SHORT_LINES;
+  const postLineCount = (art, text) => Math.max(1, Math.ceil(postCharCount(text) / CHARS_PER_LINE));
+  const isShortPost = (art, text) => postLineCount(art, text) < SHORT_LINES; // ≤ ۱۱۰ کاراکتر: فقط ترجمه؛ ۱۱۱ و بیشتر: خلاصه (تویت) یا ترجمه (کامنت)
   async function askTask(kind, text) { // خلاصه / ترجمه / تبدیل فارسی به انگلیسیِ اصلاح‌شده
     const cfg = await getGemCfg();
     if (!cfg.key) return { error: 'کلید Gemini وارد نشده است (کشوی بالای پنل).' };
@@ -409,11 +418,12 @@
         .fa{font-size:14px;line-height:1.9;white-space:pre-wrap}
         .q{margin-top:8px;font-size:12px;color:#aab8c2;direction:ltr;text-align:left;white-space:pre-wrap;border-top:1px solid #38444d;padding-top:6px}
         .n{margin-top:6px;font-size:12px;color:#ffb86b}
-        .hl{background:#5b4a00;color:#ffd866;border-radius:3px;padding:0 2px}
+        .hl{background:#5b4a00;color:#ffd866;border-radius:3px;padding:0 3px;font-size:1.18em;font-weight:700}
         .om{display:none;margin-top:6px;font-size:12px;line-height:1.8;color:#ffd866;background:#3a2f00;border-radius:6px;padding:6px 8px}
-        .om b{direction:ltr;unicode-bidi:isolate;color:#fff;font-weight:normal;background:#5b4a00;border-radius:3px;padding:0 3px}
-        .opt{display:flex;gap:6px;align-items:flex-start;margin-top:6px;font-size:11px;line-height:1.7;color:#ffb86b;cursor:pointer}
-        .opt input{margin-top:3px}
+        .om b{direction:ltr;unicode-bidi:isolate;color:#fff;font-size:15px;font-weight:700;background:#5b4a00;border-radius:3px;padding:1px 6px}
+        .opt{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:12px;line-height:1.7;color:#ffb86b;cursor:pointer}
+        .opt input[type=checkbox]{margin:0}
+        .opt .omitN{width:44px;padding:3px 4px;text-align:center;background:#0f1923;color:#ffd866;border:1px solid #5b4a00;border-radius:6px;font-size:13px}
         .cmp{margin-top:10px;border-top:1px solid #38444d;padding-top:8px}
         textarea{width:100%;height:64px;resize:vertical;background:#0f1923;color:#e7e9ea;border:1px solid #38444d;border-radius:6px;padding:6px;font-size:13px;direction:rtl}
         .st{margin-top:4px;font-size:11px;color:#7ee787}
@@ -430,7 +440,7 @@
         <div class="cmp">
           <div class="lab" style="margin-top:0">ریپلای من (فارسی): فقط همین متن به انگلیسی و تا حد امکان شبیه نوشته‌ی خودت ترجمه و از نظر قواعد اصلاح می‌شود؛ همه حروف کوچک، بدون خط تیره و هیچ علامتی (فقط برای جمله‌های سوالی علامت سوال مجاز است). خطاب عمومی با کلمه‌ی کامل friend می‌آید، ولی اسم یا واژه‌ای که خودت نوشته‌ای (داداش، خانم، عزیزم ...) همان می‌ماند. با کلیک روی این کادر، جایگذاری خودکار و شمارش ثانیه متوقف می‌شود.</div>
           <textarea placeholder="ریپلایت را به فارسی بنویس..."></textarea>
-          <label class="opt"><input type="checkbox" class="omit"> فقط تا ۳ کلمه‌ی مانده به آخر در کادر ریپلای گذاشته شود؛ ۳ کلمه‌ی آخر را خودم دستی می‌نویسم (بخش جاافتاده در همین کادر زرد نشان داده می‌شود)</label>
+          <label class="opt"><input type="checkbox" class="omit"><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"><span>کلمه‌ی آخر را خودم دستی وارد می‌کنم</span></label>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
           <div class="st"></div>
         </div>
@@ -446,14 +456,17 @@
     const nEl = $q('.n');
     if (note) nEl.textContent = note; else nEl.remove();
     if (!compose) $q('.cmp').remove();
-    $q('.ok').onclick = () => { if (compose) { setTyping(false); userFinish({ placed: false, resume: false }); } host.remove(); };
+    $q('.ok').onclick = () => { if (compose) { setTyping(false); userFinish({ placed: false, resume: false }); } host.remove(); if (window.__xecOnDemand) setTimeout(() => { try { window.__xecCleanup && window.__xecCleanup(); } catch (e) {} }, 0); }; // حالت تزریق با میانبر: با بستن کادر، شنونده‌های صفحه هم برداشته می‌شوند
     const cp = $q('.cp');
     cp.onclick = () => { if (curQuote) navigator.clipboard.writeText(curQuote).then(() => { cp.textContent = 'کپی شد ✓'; }); };
     if (compose) {
       const ta = $q('textarea'), st = $q('.st'), go = $q('.go');
-      const omitCb = $q('.omit'), omEl = $q('.om');
-      getStore('xec_settings').then(r => { omitCb.checked = !!((r.xec_settings) || {}).omitLast; }).catch(() => {});
-      omitCb.addEventListener('change', () => { getStore('xec_settings').then(r => { const s2 = r.xec_settings || {}; s2.omitLast = omitCb.checked; return setStore({ xec_settings: s2 }); }).catch(() => {}); });
+      const omitCb = $q('.omit'), omitN = $q('.omitN'), omEl = $q('.om');
+      const omitCount = () => Math.min(5, Math.max(1, parseInt(omitN.value, 10) || OMIT_WORDS));
+      getStore('xec_settings').then(r => { const s0 = r.xec_settings || {}; omitCb.checked = !!s0.omitLast; omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS)); }).catch(() => {});
+      const saveOmit = () => { omitN.value = omitCount(); getStore('xec_settings').then(r => { const s2 = r.xec_settings || {}; s2.omitLast = omitCb.checked; s2.omitCount = omitCount(); return setStore({ xec_settings: s2 }); }).catch(() => {}); };
+      omitCb.addEventListener('change', saveOmit);
+      omitN.addEventListener('change', saveOmit);
       let working = false, lastPing = 0;
       // کلیک روی این کادر = جایگذاری خودکار و شمارش ثانیه‌ی پنل متوقف می‌شود تا ریپلایت را بنویسی
       ta.addEventListener('focus', () => { setTyping(true); st.style.color = '#ffb86b'; st.textContent = 'جایگذاری خودکار و شمارش ثانیه متوقف شد؛ بنویس و دکمه‌ی سبز را بزن.'; });
@@ -468,7 +481,8 @@
         st.style.color = '#aab8c2'; st.textContent = 'در حال ترجمه و اصلاح...';
         const res = await askTask('polish', txt);
         if (res.error || !res.en) { working = false; st.style.color = '#ff8a8a'; st.textContent = 'خطا: ' + (res.error || 'پاسخ خالی بود'); return; }
-        const split = omitCb.checked ? splitLastWords(res.en, OMIT_WORDS) : null;
+        const nOmit = omitCount();
+        const split = omitCb.checked ? splitLastWords(res.en, nOmit) : null;
         curQuote = res.en; cp.textContent = 'کپی متن'; // «کپی متن» همیشه متن کامل را کپی می‌کند
         qEl.style.display = ''; qEl.textContent = '';
         if (split) { // متن کامل با بخش جاافتاده‌ی هایلایت‌شده + کادر زردِ «خودت بنویس»
@@ -481,7 +495,7 @@
         st.textContent = 'در حال جایگذاری...';
         const pr = await pasteIntoComposer(split ? split.head + ' ' : res.en);
         if (pr.placed) {
-          if (split && pr.clean) { st.style.color = '#ffd866'; st.textContent = `بخش اول گذاشته شد؛ ${OMIT_WORDS} کلمه‌ی آخر (زرد، بالا) را خودت در کادر ریپلای بنویس، بعد ارسال.`; }
+          if (split && pr.clean) { st.style.color = '#ffd866'; st.textContent = `بخش اول گذاشته شد؛ ${nOmit} کلمه‌ی آخر (زرد، بالا) را خودت در کادر ریپلای بنویس، بعد ارسال.`; }
           else if (pr.clean) { st.style.color = '#7ee787'; st.textContent = 'در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.'; }
           else { st.style.color = '#ffb86b'; st.textContent = 'گذاشته شد، ولی متن قبلی هم در کادر مانده؛ قبل از ارسال آن را پاک کن.'; }
           if (compose.tid && !TRANSLATOR_ONLY) await pushRaw({ type: 'replied', tid: compose.tid }); // در حالت فقط مترجم چیزی ثبت نمی‌شود
@@ -878,7 +892,7 @@
     const short1 = isShortPost(art, text); // کمتر از ۳ خط: فقط ترجمه
     const trP1 = short1 ? askTask('translate', text) : null; // هم‌زمان با ساخت ریپلای
     const res = await new Promise(r => chrome.runtime.sendMessage(
-      { type: 'gemini', key: cfg.key, model: cfg.model, rules: cfg.rules, tweet: { author: f.user, text, time: tm ? tm.getAttribute('datetime') : '' } },
+      { type: 'gemini', key: cfg.key, model: cfg.model, rules: cfg.rules, tweet: { author: f.user, text, time: tm ? tm.getAttribute('datetime') : '', note: f.note || '' } },
       x => { void chrome.runtime.lastError; r(x || { error: 'پاسخی از Gemini دریافت نشد.' }); }));
     await log('gemini: ' + (res.error ? 'error ' + res.error : (res.ok ? 'ok (' + res.model + ')' : 'not ok: ' + res.reason)));
     if (res.error) return failFlow(f, 'خطای Gemini: ' + res.error);
@@ -1175,12 +1189,12 @@
 
 
   // کادر کمکی: با کلیک روی ریپلای هر تویت/کامنت، خلاصه (تویت) یا ترجمه (کامنت) فارسی و جای نوشتن ریپلای فارسی
-  async function assistReply(btn) {
+  async function assistReply(btn, artOverride) {
     if (window.__xecFlowBusy) return;
     const st = await getStore(['xec_settings', 'xec_gemini']);
     if ((st.xec_settings || {}).assist === false) return;
     if (!(st.xec_gemini || {}).key) return;
-    const art = btn.closest('article[data-testid="tweet"]');
+    const art = artOverride || btn.closest('article[data-testid="tweet"]');
     if (!art) return;
     const text = ((art.querySelector('[data-testid="tweetText"]') || {}).innerText || '').trim().slice(0, 1500);
     if (!text) return;
@@ -1247,7 +1261,7 @@
     const t = e.target;
     if (!t || !t.closest) return;
     const rb = t.closest('[data-testid="reply"]'); // دکمه حباب ریپلای زیر تویت
-    if (rb) { if (!TRANSLATOR_ONLY) onReplyIcon(rb); assistReply(rb); return; } // کادر ترجمه همیشه؛ ثبت و شمارش ریپلای فقط خارج از حالت فقط مترجم
+    if (rb) { if (!TRANSLATOR_ONLY) onReplyIcon(rb); if (!SPACE_TRIGGER) assistReply(rb); return; } // کادر ترجمه با کلیک بالن (مگر تیک Space روشن باشد)؛ ثبت و شمارش ریپلای فقط خارج از حالت فقط مترجم
     let b = t.closest(SUBMIT_SEL);
     if (!b) { // پشتیبان: دکمه‌ای با متن Reply/Post داخل کادر ارسال
       const r = t.closest('[role="button"], button');
@@ -1255,7 +1269,34 @@
     }
     if (b && !TRANSLATOR_ONLY) onSubmitIntent(b);
   };
+  // تیک Space: فقط وقتی داخل صفحه‌ی یک تویت هستی (و در هیچ کادر نوشتنی یا دکمه‌ای نیستی) و Space می‌زنی، کادر ترجمه/خلاصه باز می‌شود.
+  // اگر متنی داخل یک کامنت انتخاب کرده باشی همان کامنت، وگرنه خودِ تویتِ باز شده ترجمه/خلاصه می‌شود.
+  function spaceTargetArticle(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat) return null;
+    const t = e.target;
+    if (t && t.closest && (t.id === 'xec-flow-box' || t.closest('#xec-flow-box'))) return null; // داخل خود کادر هستی
+    if (t && (t.isContentEditable || (t.closest && t.closest('input, textarea, select, button, a, [role="button"], [role="link"], [role="textbox"], [role="tab"], [role="menuitem"], [contenteditable="true"]')))) return null;
+    if (document.querySelector('[role="dialog"]') || document.getElementById('xec-flow-box')) return null;
+    return pickAssistArticle();
+  }
+  // تویتی که ترجمه/خلاصه می‌شود: متن انتخاب‌شده‌ی داخل یک کامنت، وگرنه خودِ تویتِ باز شده (فقط داخل صفحه‌ی یک تویت)
+  function pickAssistArticle() {
+    const urlId = (effectivePath().match(/\/status\/(\d+)/) || [])[1];
+    if (!urlId) return null;
+    try {
+      const sel = window.getSelection && window.getSelection();
+      const n = sel && !sel.isCollapsed && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+      const sa = n && n.closest && n.closest('article[data-testid="tweet"]');
+      if (sa) return sa;
+    } catch (err) {}
+    for (const a of document.querySelectorAll('article[data-testid="tweet"]')) if (timeLinks(a).some(l => l.id === urlId)) return a;
+    return null;
+  }
   const onKeyCap = e => {
+    if (SPACE_TRIGGER && !window.__xecOnDemand && (e.key === ' ' || e.code === 'Space')) {
+      const art = spaceTargetArticle(e);
+      if (art) { e.preventDefault(); e.stopPropagation(); assistReply(null, art); return; }
+    }
     if (TRANSLATOR_ONLY) return;
     if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
     const b = document.querySelector('[role="dialog"] [data-testid="tweetButton"]') || document.querySelector('[data-testid="tweetButtonInline"]');

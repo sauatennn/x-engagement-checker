@@ -1,6 +1,124 @@
 // X Engagement Checker — Creators: @NewsTeleC & Claude (Anthropic)
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
+// ---- ثبت اسکریپت صفحه (content.js) روی X ----
+// حالت عادی: اسکریپت مثل همیشه روی x.com و twitter.com بارگذاری می‌شود.
+// «فقط مترجم» + «Space» + «تزریق فقط با میانبر» هر سه روشن: ثبت اسکریپت برداشته می‌شود و فقط با میانبر (Alt+T) روی همان صفحه تزریق می‌شود.
+const XEC_CS_ID = 'xec-main';
+const XEC_MATCHES = ['https://x.com/*', 'https://twitter.com/*'];
+const onDemandNow = s => !!(s && s.translatorOnly && s.spaceTrigger && s.onDemandInject);
+let csQueue = Promise.resolve();
+function syncContentScripts() {
+  csQueue = csQueue.then(async () => {
+    try {
+      const st = (await chrome.storage.local.get('xec_settings')).xec_settings || {};
+      const reg = await chrome.scripting.getRegisteredContentScripts({ ids: [XEC_CS_ID] }).catch(() => []);
+      if (onDemandNow(st)) { if (reg.length) await chrome.scripting.unregisterContentScripts({ ids: [XEC_CS_ID] }); }
+      else if (!reg.length) await chrome.scripting.registerContentScripts([{ id: XEC_CS_ID, matches: XEC_MATCHES, js: ['content.js'], runAt: 'document_idle', persistAcrossSessions: true }]);
+    } catch (e) {}
+  });
+  return csQueue;
+}
+chrome.runtime.onInstalled.addListener(() => { syncContentScripts(); });
+chrome.runtime.onStartup.addListener(() => { syncContentScripts(); });
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.xec_settings) syncContentScripts(); });
+syncContentScripts();
+
+// ---- پشتیبان‌گیری خودکار روزانه (ساعت ۱۰ صبح) ----
+// فایل JSON داخل Downloads/<پوشه‌ی انتخابی>/xec-backup-YYYY-MM-DD.json ذخیره می‌شود (کروم اجازه‌ی نوشتن بیرون از Downloads را به اکستنشن نمی‌دهد).
+// کلید Gemini هرگز در فایل پشتیبان نمی‌رود. اگر مرورگر ساعت ۱۰ بسته بود، بعد از باز شدن همان روز اجرا می‌شود.
+const BACKUP_HOUR = 10;
+const BACKUP_KEY = 'xec_backup';
+const BACKUP_SKIP = /^(xec_flow_|xec_flow$|xec_flowlog$|xec_typing$|xec_outcomes$|xec_newposts$|xec_backup$)/;
+const pad2 = n => String(n).padStart(2, '0');
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+function safeFolder(f) {
+  const s = String(f || '').replace(/\\/g, '/').split('/')
+    .map(p => p.replace(/[<>:"|?*\u0000-\u001f]/g, '').trim()).filter(p => p && !/^\.+$/.test(p)).join('/');
+  return s.slice(0, 120) || 'XEC-Backup';
+}
+async function buildBackup() {
+  const all = await chrome.storage.local.get(null);
+  const data = {};
+  Object.keys(all).forEach(k => { if (!BACKUP_SKIP.test(k)) data[k] = all[k]; });
+  if (data.xec_gemini) { data.xec_gemini = Object.assign({}, data.xec_gemini); delete data.xec_gemini.key; }
+  return { xecBackup: 1, version: XEC_VERSION, createdAt: Date.now(), data };
+}
+async function waitDownload(id, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < (ms || 30000)) {
+    const [d] = await chrome.downloads.search({ id });
+    if (d && (d.state === 'complete' || d.state === 'interrupted')) return d;
+    await new Promise(r => setTimeout(r, 400));
+  }
+  return null;
+}
+let backupBusy = false;
+async function runBackup() {
+  if (backupBusy) return { ok: false, error: 'یک پشتیبان‌گیری دیگر در حال انجام است.' };
+  backupBusy = true;
+  const st = (await chrome.storage.local.get(BACKUP_KEY))[BACKUP_KEY] || {};
+  const now = new Date();
+  const file = `${safeFolder(st.folder)}/xec-backup-${dayKey(now)}.json`;
+  let res;
+  try {
+    const json = JSON.stringify(await buildBackup());
+    const has = chrome.runtime.getContexts ? (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0 : false;
+    if (!has) await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['BLOBS'], justification: 'ساخت فایل پشتیبان برای دانلود' });
+    const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'xec-blob', json });
+    if (!r || !r.url) throw new Error((r && r.error) || 'ساخت فایل ممکن نشد');
+    const id = await chrome.downloads.download({ url: r.url, filename: file, conflictAction: 'overwrite', saveAs: false });
+    const d = await waitDownload(id, 30000);
+    if (d && d.state === 'interrupted') throw new Error('دانلود قطع شد: ' + (d.error || ''));
+    res = { ok: true, file, kb: Math.round(json.length / 1024) };
+  } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
+  try { await chrome.offscreen.closeDocument(); } catch (e) {}
+  const cur = (await chrome.storage.local.get(BACKUP_KEY))[BACKUP_KEY] || {};
+  await chrome.storage.local.set({ [BACKUP_KEY]: Object.assign({}, cur, {
+    last: Date.now(), lastOk: res.ok, lastDay: res.ok ? dayKey(now) : cur.lastDay,
+    lastStatus: res.ok ? `ذخیره شد: Downloads/${file} (${res.kb} کیلوبایت)` : 'خطا: ' + res.error
+  }) });
+  backupBusy = false;
+  return res;
+}
+function nextBackupTime() {
+  const d = new Date(); d.setHours(BACKUP_HOUR, 0, 0, 0);
+  if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+async function scheduleBackup() {
+  try {
+    const st = (await chrome.storage.local.get(BACKUP_KEY))[BACKUP_KEY] || {};
+    if (st.enabled === false) { await chrome.alarms.clear('xec-backup'); return; }
+    await chrome.alarms.create('xec-backup', { when: nextBackupTime() });
+    const at10 = new Date(); at10.setHours(BACKUP_HOUR, 0, 0, 0);
+    if (st.lastDay !== dayKey() && Date.now() >= at10.getTime()) setTimeout(async () => { const cur = (await chrome.storage.local.get(BACKUP_KEY))[BACKUP_KEY] || {}; if (cur.lastDay !== dayKey()) runBackup().catch(() => {}); }, 4000); // امروز هنوز پشتیبان نگرفته و ساعت ۱۰ گذشته (چک دوباره، تا دو بار اجرا نشود)
+  } catch (e) {}
+}
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'xec-backup') runBackup().catch(() => {}).finally(scheduleBackup); });
+chrome.runtime.onInstalled.addListener(() => { scheduleBackup(); });
+chrome.runtime.onStartup.addListener(() => { scheduleBackup(); });
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch[BACKUP_KEY]) { const o = ch[BACKUP_KEY].oldValue || {}, n = ch[BACKUP_KEY].newValue || {}; if (o.enabled !== n.enabled) scheduleBackup(); } });
+scheduleBackup();
+
+// ---- میانبر Alt+T: کادر ترجمه/خلاصه را روی تب فعال X باز می‌کند (اگر اسکریپت روی صفحه نیست، اول تزریق می‌شود) ----
+chrome.commands.onCommand.addListener(cmd => {
+  if (cmd !== 'xec-assist') return;
+  chrome.tabs.query({ active: true, lastFocusedWindow: true }, async tabs => {
+    const tab = tabs && tabs[0];
+    if (!tab || !/^https:\/\/(x|twitter)\.com\//.test(tab.url || '')) return;
+    const st = (await chrome.storage.local.get('xec_settings')).xec_settings || {};
+    const onDemand = onDemandNow(st);
+    const send = cb => chrome.tabs.sendMessage(tab.id, { type: 'xecAssistNow', onDemand }, r => { const err = chrome.runtime.lastError; cb(err ? null : r); });
+    send(r => {
+      if (r) return;
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] })
+        .then(() => setTimeout(() => send(() => {}), 400))
+        .catch(() => {});
+    });
+  });
+});
+
 const FIXED = `
 You write ONE reply (a comment answering the post) to the post given by the user, strictly following the rules above.
 Respond ONLY with a JSON object, no markdown, in this exact shape:
@@ -94,7 +212,7 @@ async function callGemini({ key, model, rules, tweet }) {
   if (!key) return { error: 'کلید Gemini وارد نشده است.' };
   const body = {
     systemInstruction: { parts: [{ text: ((rules || '').trim() || 'Write a short, thoughtful reply.') + '\n' + FIXED }] },
-    contents: [{ role: 'user', parts: [{ text: `Post author: @${tweet.author}\nPosted at: ${tweet.time || 'unknown'}\nPost text:\n${tweet.text}` }] }],
+    contents: [{ role: 'user', parts: [{ text: `Post author: @${tweet.author}\nPosted at: ${tweet.time || 'unknown'}` + (tweet.note ? `\nPrivate note about this person (written by me; use it only if it fits naturally, never mention or quote it): ${String(tweet.note).slice(0, 300)}` : '') + `\nPost text:\n${tweet.text}` }] }],
     generationConfig: { temperature: 0.8, responseMimeType: 'application/json' }
   };
   return withModels(key, model, body, j => ({ ok: !!j.ok, quote: enforceRules(neutralizeAddress(String(j.quote || '').trim()), rules), fa: String(j.fa || '').trim(), summary: String(j.summary || '').trim(), reason: String(j.reason || '').trim() }));
@@ -136,5 +254,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'whoami') { reply({ tabId: sender.tab ? sender.tab.id : null }); return; }
   if (msg.type === 'gemini') { callGemini(msg).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }
   if (msg.type === 'gemini_task') { geminiTask(msg).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }
+  if (msg.type === 'xec-backup-now') { runBackup().then(reply, e => reply({ ok: false, error: String((e && e.message) || e) })); return true; }
   if (msg.type === 'gemini_models') { listModels(msg.key).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }
 });

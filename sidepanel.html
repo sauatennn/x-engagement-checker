@@ -46,6 +46,19 @@
   .pane{display:flex;flex-direction:column;gap:10px}
   [hidden]{display:none !important}
   .brname{direction:ltr;unicode-bidi:plaintext}
+  .pbar{height:8px;background:#38444d;border-radius:6px;overflow:hidden;margin:6px 0}
+  .pbar>div{height:100%;width:0;background:#22c55e;transition:width .3s}
+  select.fs{flex:1 1 110px;min-width:110px;background:#0f1923;color:#e7e9ea;border:1px solid #38444d;border-radius:6px;padding:5px;font-size:12px}
+  .nb{background:none;border:0;color:#8899a6;cursor:pointer;font-size:13px;padding:0 3px;flex:none}
+  .nb.has{color:#ff9f43}
+  .mini{display:flex;align-items:center;gap:6px;padding:4px 2px;border-bottom:1px solid #2b3640;font-size:12px}
+  .mini .av{width:22px;height:22px;border-radius:50%;flex:none;background:#38444d;object-fit:cover}
+  .mini .tx{flex:1;min-width:0}
+  .mini .tx a{color:#8ecdf8;text-decoration:none;font-weight:bold;direction:ltr;unicode-bidi:plaintext}
+  .mini .why{font-size:11px;color:#8899a6}
+  .mini button{flex:none;padding:3px 8px;font-size:11px}
+  .rep p{margin:4px 0;font-size:12px;line-height:1.9}
+  .rep a{color:#8ecdf8}
   body.to-only .tabs, body.to-only #paneS, body.to-only #paneLinks, body.to-only #paneNon, body.to-only #paneOrg, body.to-only #paneBridge, body.to-only #speedWrap, body.to-only #gemAutoRow{display:none !important}
   .shead .inallw{display:flex;align-items:center;gap:3px;font-size:11px;white-space:nowrap;color:#ff9f43;cursor:pointer}
   .shead .inallw input{width:auto;margin:0}
@@ -114,11 +127,14 @@
   <div id="verBanner" class="box" style="border-color:#e0245e;color:#ff8a8a;font-size:12px;line-height:1.8" hidden></div>
 
   <!-- حالت فقط مترجم -->
-  <div class="box" id="toBox" style="border-color:#ff9f43">
+  <details class="fold" id="foldTo"><summary><span>حالت فقط مترجم و تنظیمات کادر ترجمه</span><span class="tag" id="toTag"></span></summary><div class="foldbody">
     <label class="chk"><input type="checkbox" id="translatorOnly"> حالت «فقط مترجم»: با روشن شدنش همه‌ی بخش‌های دیگر اکستنشن خاموش می‌شود و فقط کادر ترجمه و خلاصه (با کلیک روی دکمه‌ی ریپلای) فعال می‌ماند.</label>
     <div class="hint" id="toHint" hidden>حالت فقط مترجم روشن است: لیست‌ها، اسکن و اسکرول، باز کردن خودکار پروفایل و لینک، ساخت و ثبت ریپلای، شمارش تعامل، ساخت خودکار نشست، پل و نوار بررسی خاموش‌اند. برای استفاده از آنها این تیک را بردار.</div>
+    <label class="chk"><input type="checkbox" id="spaceTrigger"> کادر ترجمه و خلاصه به‌جای کلیک روی بالن ریپلای، فقط وقتی داخل یک تویت هستی و دکمه‌ی Space را می‌زنی باز شود (ردپای اسکریپت روی صفحه‌ی X کمتر می‌شود). روی صفحه‌ی تویت، Space اسکرول نمی‌کند.</label>
+    <label class="chk" style="margin-right:22px"><input type="checkbox" id="onDemandInject"> بخش اضافه: اسکریپت اکستنشن اصلاً روی صفحه‌های X بارگذاری نشود و فقط با میانبر <b>Alt+T</b> (روی همان صفحه) تزریق شود؛ در این حالت به‌جای Space از Alt+T استفاده می‌کنی.</label>
+    <div class="hint" id="odHint" style="margin-right:22px"></div>
     <label class="chk" id="toAssistRow" hidden><input type="checkbox" id="toAssist"> کادر کمکی ریپلای (ترجمه و خلاصه با کلیک روی دکمه‌ی ریپلای)</label>
-  </div>
+  </div></details>
 
   <!-- Gemini: کشو -->
   <div class="box">
@@ -345,6 +361,50 @@
     </div>
     </div></details>
 
+    <details class="fold" id="foldDebt"><summary><span>بدهی تعامل (کارهای امروز)</span><span class="tag" id="debtTag"></span></summary><div class="foldbody">
+      <div class="box">
+        <div class="hint">کسانی که با تو تعامل کرده‌اند و تو هنوز بعد از آخرین کامنتشان به آن‌ها تعامل نکرده‌ای. اول اسمارت‌ها و ستاره‌دارها، بعد جدیدترین. با کلیک روی یوزرنیم، مثل لیست پایین باز می‌شود.</div>
+        <div class="pbar"><div id="debtBar"></div></div>
+        <div class="stats" id="debtProg" style="color:#e7e9ea"></div>
+        <div id="debtList"></div>
+      </div>
+    </div></details>
+
+    <details class="fold" id="foldSug"><summary><span>پیشنهاد افراد جدید</span><span class="tag" id="sugTag"></span></summary><div class="foldbody">
+      <div class="box">
+        <div class="hint">کسانی که در نشست‌های پوشه غیرارگانیک دیده شده‌اند و هنوز در لیست ارگانیک نیستند: یا چند پستت را ارگانیک کامنت کرده‌اند (وقتی افزودن خودکار خاموش است)، یا غیرارگانیک ولی در ۳ پست یا بیشتر حاضرند. با یک کلیک به لیست اضافه می‌شوند.</div>
+        <label class="chk"><input type="checkbox" id="orgAutoAdd"> کاربران ارگانیکِ دیده‌شده در نشست‌ها خودکار به لیست اضافه شوند (اگر خاموش باشد، اینجا برای تایید تو می‌آیند).</label>
+        <div id="sugList"></div>
+      </div>
+    </div></details>
+
+    <details class="fold" id="foldRep"><summary><span>گزارش هفتگی</span></summary><div class="foldbody">
+      <div class="box">
+        <div class="rep" id="repBody"></div>
+        <div class="row"><button id="repCopy" class="gray">کپی گزارش</button></div>
+      </div>
+    </div></details>
+
+    <details class="fold" id="foldMaint"><summary><span>نگه‌داری لیست، آرشیو و پشتیبان‌گیری</span></summary><div class="foldbody">
+      <div class="box">
+        <h3>آرشیو خودکار کاربران ساکت <span class="n" id="arcCount"></span></h3>
+        <label class="chk"><input type="checkbox" id="arcAuto"> هر روز، کاربرانی که مدتی نه کامنتی از آن‌ها بوده و نه تعاملی از من به آن‌ها، به آرشیو بروند (سوابقشان نگه داشته می‌شود و هر وقت خواستی برمی‌گردند).</label>
+        <div class="row" style="align-items:center;gap:6px;flex-wrap:wrap">ساکت = بیش از <input type="number" id="arcDays" min="14" max="365" style="width:72px"> روز بدون تعامل دوطرفه <button id="arcNow" class="gray">آرشیو ساکت‌ها (الان)</button></div>
+        <div class="hint" id="arcHint"></div>
+        <div id="arcList"></div>
+      </div>
+      <div class="box">
+        <h3>پشتیبان‌گیری</h3>
+        <label class="chk"><input type="checkbox" id="bkEnabled"> هر روز ساعت ۱۰ صبح خودکار پشتیبان گرفته شود (اگر مرورگر آن ساعت بسته بود، بعد از باز شدن همان روز).</label>
+        <div class="hint" style="margin-top:6px">محل ذخیره (پوشه داخل Downloads)</div>
+        <input type="text" id="bkFolder" placeholder="XEC-Backup" style="direction:ltr;text-align:left">
+        <div class="hint">فایل در «Downloads / این پوشه / xec-backup-تاریخ.json» ذخیره می‌شود و زیرپوشه هم می‌توانی بنویسی (مثل Work/XEC). کروم به اکستنشن اجازه‌ی نوشتن بیرون از Downloads را نمی‌دهد؛ برای ذخیره روی درایو دیگر، مسیر پیش‌فرض دانلود کروم را از chrome://settings/downloads عوض کن. کلید Gemini در فایل پشتیبان نمی‌رود.</div>
+        <div class="row"><button id="bkNow" class="green">پشتیبان‌گیری الان</button><button id="bkImport" class="gray">بازگردانی از فایل</button></div>
+        <input type="file" id="bkFile" accept=".json,application/json" hidden>
+        <div class="hint" id="bkStatus"></div>
+      </div>
+    </div></details>
+
     <div class="box">
       <h3>لیست ارگانیک <span class="n" id="orgCount"></span></h3>
       <div class="hint" id="gemWarn" style="color:#ff8a8a;font-size:12px"></div>
@@ -358,6 +418,11 @@
         <button id="orgResort" class="gray" title="مرتب‌سازی دوباره بر اساس بیشترین کامنت برای من">مرتب‌سازی مجدد</button>
       </div>
       <input type="search" id="orgSearch" placeholder="🔍 جستجوی یوزرنیم در لیست..." style="margin-top:6px">
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">
+        <select id="fLamp" class="fs"><option value="">چراغ: همه</option><option value="l0">قرمز (۰ این هفته)</option><option value="l1">زرد (۱ تا ۲)</option><option value="l2">سبز (۳ و بیشتر)</option></select>
+        <select id="fType" class="fs"><option value="">نوع: همه</option><option value="smart">اسمارت</option><option value="star">ستاره‌دار</option><option value="nostar">بدون ستاره</option></select>
+        <select id="fLast" class="fs"><option value="">آخرین کامنت او: همه</option><option value="7">تا ۷ روز پیش</option><option value="14">تا ۱۴ روز پیش</option><option value="30">تا ۳۰ روز پیش</option><option value="old">بیش از ۳۰ روز یا هیچ</option></select>
+      </div>
       <div class="list" id="orgList" style="max-height:800px;margin-top:6px"></div>
       <div class="stats" id="orgCounter" style="color:#e7e9ea;font-size:13px;border-top:1px solid #38444d;padding-top:6px"></div>
     </div>

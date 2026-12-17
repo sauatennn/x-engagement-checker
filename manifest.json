@@ -1,13 +1,16 @@
 {
   "manifest_version": 3,
   "name": "X Engagement Checker",
-  "version": "3.19.0",
+  "version": "3.22.2",
   "description": "بررسی کامنت‌های یک پست در X، مدیریت تعامل ارگانیک و ساخت ریتویت با Gemini",
   "permissions": [
     "storage",
     "sidePanel",
     "scripting",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "downloads",
+    "alarms",
+    "offscreen"
   ],
   "host_permissions": [
     "https://x.com/*",
@@ -29,22 +32,18 @@
   "side_panel": {
     "default_path": "sidepanel.html"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://x.com/*",
-        "https://twitter.com/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "commands": {
+    "xec-assist": {
+      "suggested_key": {
+        "default": "Alt+T"
+      },
+      "description": "ترجمه/خلاصه‌ی تویت باز شده (کادر ترجمه)"
+    }
   }
 }
