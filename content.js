@@ -9,6 +9,7 @@
   // و فقط کادر ترجمه/خلاصه و جایگذاری ریپلای فارسی→انگلیسی کار می‌کند.
   let TRANSLATOR_ONLY = false;
   let SPACE_TRIGGER = false; // کادر ترجمه/خلاصه فقط با دکمه‌ی Space (داخل صفحه‌ی یک تویت) باز شود، نه با کلیک روی بالن ریپلای
+  let lastQuotePlan = null; // نتیجه‌ی آخرین تصمیم «جا انداختن» برای ریپلای ساخته‌شده با Gemini
   let COUNT_IN_TO = true; // در حالت فقط مترجم هم ریپلای‌هایی که خودم می‌فرستم ثبت و شمرده شوند (پیش‌فرض روشن)
   const countOn = () => !TRANSLATOR_ONLY || COUNT_IN_TO; // ثبت و شمارش ریپلای‌های دستی: همیشه، مگر در حالت فقط مترجم با تیک شمارش خاموش
   const settingsReady = new Promise(res => {
@@ -342,7 +343,11 @@
     if (filled !== 'typing') return { filled: !!filled, byUser: false, closed: false };
     const u = await waitUserFinish();
     if (u.placed) return { filled: true, byUser: true, closed: false };
-    if (u.resume) { const r = await pasteIntoComposer(quote); return { filled: !!(r && r.placed), byUser: false, closed: false }; }
+    if (u.resume) {
+      const pl = await quotePlan(quote); lastQuotePlan = pl;
+      if (pl.mode === 'write') return { filled: true, byUser: false, closed: false };
+      const r = await pasteIntoComposer(pl.place); return { filled: !!(r && r.placed), byUser: false, closed: false };
+    }
     return { filled: false, byUser: false, closed: true };
   }
 
@@ -395,6 +400,39 @@
 
   // تیک «۳ کلمه‌ی آخر دستی»: متن انگلیسیِ ساخته‌شده کامل نمایش داده می‌شود، ولی در کادر ریپلای فقط بخش اولش گذاشته می‌شود
   const OMIT_WORDS = 3;
+  // کادر زرد: خط اول فقط برچسب است («کامنت خودت بنویس:») و متن انگلیسی از خط بعد شروع می‌شود
+  function renderOm(el, label, text) {
+    el.textContent = '';
+    const l = document.createElement('div'); l.textContent = label;
+    const b = document.createElement('b'); b.textContent = text;
+    el.append(l, b); el.style.display = 'block';
+  }
+  // کیبورد فارسیِ همیشه فعال برای کادر «ریپلای من (فارسی)»: کلیدها بر اساس جای فیزیکی (e.code) به حروف فارسی تبدیل می‌شوند،
+  // پس لازم نیست زبان سیستم را عوض کنی. اگر زبان سیستم از قبل فارسی باشد (e.key فارسی است) رفتار عادی می‌ماند.
+  const FA_KEYS = { KeyQ: 'ض', KeyW: 'ص', KeyE: 'ث', KeyR: 'ق', KeyT: 'ف', KeyY: 'غ', KeyU: 'ع', KeyI: 'ه', KeyO: 'خ', KeyP: 'ح', BracketLeft: 'ج', BracketRight: 'چ',
+    KeyA: 'ش', KeyS: 'س', KeyD: 'ی', KeyF: 'ب', KeyG: 'ل', KeyH: 'ا', KeyJ: 'ت', KeyK: 'ن', KeyL: 'م', Semicolon: 'ک', Quote: 'گ',
+    KeyZ: 'ظ', KeyX: 'ط', KeyC: 'ز', KeyV: 'ر', KeyB: 'ذ', KeyN: 'د', KeyM: 'پ', Comma: 'و',
+    Digit1: '۱', Digit2: '۲', Digit3: '۳', Digit4: '۴', Digit5: '۵', Digit6: '۶', Digit7: '۷', Digit8: '۸', Digit9: '۹', Digit0: '۰' };
+  const FA_SHIFT = { KeyC: 'ژ', KeyM: 'ئ', KeyH: 'آ', Slash: '؟', Space: '\u200c' }; // Shift+C ژ ، Shift+M ئ ، Shift+H آ ، Shift+/ ؟ ، Shift+Space نیم‌فاصله
+  function faChar(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return '';
+    if (/[\u0600-\u06FF]/.test(e.key || '')) return ''; // زبان سیستم فارسی است؛ خودش درست تایپ می‌شود
+    return (e.shiftKey ? FA_SHIFT[e.code] : FA_KEYS[e.code]) || '';
+  }
+  function faKeydown(e, ta) {
+    e.stopPropagation(); // میانبرهای خود X (مثل /، j، k، n) با تایپ در این کادر اجرا نشوند
+    const ch = faChar(e);
+    if (!ch) return;
+    e.preventDefault();
+    let ok = false;
+    try { ok = !!(document.execCommand && document.execCommand('insertText', false, ch)); } catch (err) {}
+    if (!ok) { // اگر insertText کار نکرد، دستی جایگذاری می‌کنیم
+      const s = ta.selectionStart, en = ta.selectionEnd;
+      ta.value = ta.value.slice(0, s) + ch + ta.value.slice(en);
+      ta.selectionStart = ta.selectionEnd = s + ch.length;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
   // انتخاب تصادفی ۳ تا ۶ کلمه؛ به طول متنی که نوشته‌ام توجه می‌شود: حداکثر نصف کلمات جا می‌افتد، پس برای متن کوتاه تعداد کمتر (و برای ۱ کلمه هیچ)
   function pickRandomOmit(words) {
     const hi = Math.min(6, Math.floor(words / 2));
@@ -402,13 +440,29 @@
     const lo = Math.min(3, hi);
     return lo + Math.floor(Math.random() * (hi - lo + 1));
   }
+  // همان ۳ حالت تیک‌های کادر ترجمه (تعداد ثابت / رندم ۳ تا ۶ / کامنت خودت بنویس) برای ریپلای ساخته‌شده با Gemini هم اعمال می‌شود
+  async function quotePlan(quote) {
+    const st = ((await getStore('xec_settings')).xec_settings) || {};
+    const full = String(quote || '');
+    const words = full.trim().split(/\s+/).filter(Boolean).length;
+    if (st.writeSelf) return { active: true, mode: 'write', place: '', tail: full, n: words, full };
+    if (st.omitRandom || st.omitLast) {
+      const n = st.omitRandom ? pickRandomOmit(words) : Math.min(5, Math.max(1, parseInt(st.omitCount, 10) || OMIT_WORDS));
+      const sp = n > 0 ? splitLastWords(full, n) : null;
+      if (sp) return { active: true, mode: 'omit', place: sp.head + ' ', tail: sp.tail, n, full };
+    }
+    return { active: false, mode: '', place: full, tail: '', n: 0, full };
+  }
+  const planNote = p => !p ? '' : (p.mode === 'write'
+    ? 'چیزی در کادر ریپلای گذاشته نشد؛ متن زرد را خودت تایپ کن، بعد ارسال.'
+    : `بخش اول گذاشته شد؛ ${p.n} کلمه‌ی آخر (زرد) را خودت در کادر ریپلای بنویس، بعد ارسال.`);
   function splitLastWords(en, n) {
     const words = String(en || '').trim().split(/\s+/).filter(Boolean);
     if (words.length <= n) return null; // متن کوتاه‌تر از این است که چیزی جا بیفتد
     return { head: words.slice(0, -n).join(' '), tail: words.slice(-n).join(' ') };
   }
   // کادر گوشه‌ی چپ پایین: خلاصه فارسی تویت، ترجمه ریپلای، و جای نوشتن ریپلای فارسی من
-  function showBox({ title, summary, summaryLabel, fa, quote, warn, note, compose }) {
+  function showBox({ title, summary, summaryLabel, fa, quote, warn, note, compose, plan }) {
     const old = document.getElementById('xec-flow-box');
     if (old) old.remove();
     const host = document.createElement('div');
@@ -429,7 +483,7 @@
         .n{margin-top:6px;font-size:12px;color:#ffb86b}
         .hl{background:#5b4a00;color:#ffd866;border-radius:3px;padding:0 3px;font-size:1.18em;font-weight:700}
         .om{display:none;margin-top:6px;font-size:12px;line-height:1.8;color:#ffd866;background:#3a2f00;border-radius:6px;padding:6px 8px}
-        .om b{direction:ltr;unicode-bidi:isolate;color:#fff;font-size:15px;font-weight:700;background:#5b4a00;border-radius:3px;padding:1px 6px}
+        .om b{display:block;margin-top:5px;direction:ltr;unicode-bidi:isolate;text-align:left;color:#fff;font-size:15px;line-height:1.6;font-weight:700;background:#5b4a00;border-radius:4px;padding:3px 8px}
         .opt{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:12px;line-height:1.7;color:#ffb86b;cursor:pointer}
         .opt input[type=checkbox]{margin:0}
         .opt .omitN{width:44px;padding:3px 4px;text-align:center;background:#0f1923;color:#ffd866;border:1px solid #5b4a00;border-radius:6px;font-size:13px}
@@ -448,7 +502,7 @@
         <div class="q"></div><div class="om"></div><div class="n"></div>
         <div class="cmp">
           <div class="lab" style="margin-top:0">ریپلای من (فارسی): فقط همین متن به انگلیسی و تا حد امکان شبیه نوشته‌ی خودت ترجمه و از نظر قواعد اصلاح می‌شود؛ همه حروف کوچک، بدون خط تیره و هیچ علامتی (فقط برای جمله‌های سوالی علامت سوال مجاز است). خطاب عمومی با کلمه‌ی کامل friend می‌آید، ولی اسم یا واژه‌ای که خودت نوشته‌ای (داداش، خانم، عزیزم ...) همان می‌ماند. با کلیک روی این کادر، جایگذاری خودکار و شمارش ثانیه متوقف می‌شود.</div>
-          <textarea placeholder="ریپلایت را به فارسی بنویس..."></textarea>
+          <textarea placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
           <label class="opt"><input type="checkbox" class="omit"><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"><span>کلمه‌ی آخر را خودم دستی وارد می‌کنم</span></label>
           <label class="opt"><input type="checkbox" class="omitRand"><span>رندم ۳ تا ۶ کلمه جا انداخته می‌شود</span></label>
           <label class="opt"><input type="checkbox" class="writeSelf"><span>کامنت خودت بنویس</span></label>
@@ -464,6 +518,18 @@
     const qEl = $q('.q');
     let curQuote = quote || '';
     if (curQuote) qEl.textContent = curQuote; else qEl.style.display = 'none';
+    if (plan && plan.active && curQuote) { // ریپلای Gemini با جا انداختن: بخش جاافتاده زرد و درشت نشان داده می‌شود
+      const om0 = $q('.om');
+      qEl.textContent = '';
+      if (plan.mode === 'omit') {
+        qEl.append(document.createTextNode(plan.place));
+        const hl0 = document.createElement('span'); hl0.className = 'hl'; hl0.textContent = plan.tail; qEl.append(hl0);
+        renderOm(om0, 'جا انداخته شد؛ خودت در کادر ریپلای بعد از متن بنویس:', plan.tail);
+      } else {
+        qEl.textContent = curQuote;
+        renderOm(om0, 'کامنت خودت بنویس:', plan.full);
+      }
+    }
     const nEl = $q('.n');
     if (note) nEl.textContent = note; else nEl.remove();
     if (!compose) $q('.cmp').remove();
@@ -472,6 +538,7 @@
     cp.onclick = () => { if (curQuote) navigator.clipboard.writeText(curQuote).then(() => { cp.textContent = 'کپی شد ✓'; }); };
     if (compose) {
       const ta = $q('textarea'), st = $q('.st'), go = $q('.go');
+      ['keydown', 'keyup', 'keypress'].forEach(t => ta.addEventListener(t, ev => { if (t === 'keydown') faKeydown(ev, ta); else ev.stopPropagation(); }));
       const omitCb = $q('.omit'), omitN = $q('.omitN'), randCb = $q('.omitRand'), writeCb = $q('.writeSelf'), omEl = $q('.om');
       const omitCount = () => Math.min(5, Math.max(1, parseInt(omitN.value, 10) || OMIT_WORDS));
       getStore('xec_settings').then(r => { const s0 = r.xec_settings || {}; writeCb.checked = !!s0.writeSelf; omitCb.checked = !writeCb.checked && (!!s0.omitLast || !!s0.omitRandom); randCb.checked = !writeCb.checked && !!s0.omitRandom; omitN.disabled = randCb.checked || writeCb.checked; omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS)); }).catch(() => {});
@@ -501,9 +568,7 @@
         curQuote = res.en; cp.textContent = 'کپی متن'; // «کپی متن» همیشه متن کامل را کپی می‌کند
         if (writeCb.checked) { // «کامنت خودت بنویس»: هیچ‌چیز در کادر ریپلای X گذاشته نمی‌شود؛ متن انگلیسی فقط اینجا نشان داده می‌شود
           qEl.style.display = ''; qEl.textContent = res.en;
-          omEl.textContent = ''; omEl.style.display = 'block';
-          omEl.append(document.createTextNode('کامنت خودت بنویس: '));
-          const bw = document.createElement('b'); bw.textContent = res.en; omEl.append(bw);
+          renderOm(omEl, 'کامنت خودت بنویس:', res.en);
           st.style.color = '#ffd866'; st.textContent = 'چیزی در کادر ریپلای گذاشته نشد؛ متن زرد را خودت تایپ کن، بعد ارسال.';
           working = false; setTyping(false); userFinish({ placed: true, resume: false });
           return;
@@ -512,9 +577,7 @@
         if (split) { // متن کامل با بخش جاافتاده‌ی هایلایت‌شده + کادر زردِ «خودت بنویس»
           qEl.append(document.createTextNode(split.head + ' '));
           const hl = document.createElement('span'); hl.className = 'hl'; hl.textContent = split.tail; qEl.append(hl);
-          omEl.textContent = ''; omEl.style.display = 'block';
-          omEl.append(document.createTextNode('جا انداخته شد؛ خودت در کادر ریپلای بعد از متن بنویس: '));
-          const bb = document.createElement('b'); bb.textContent = split.tail; omEl.append(bb);
+          renderOm(omEl, 'جا انداخته شد؛ خودت در کادر ریپلای بعد از متن بنویس:', split.tail);
         } else { qEl.textContent = res.en; omEl.style.display = 'none'; }
         st.textContent = 'در حال جایگذاری...';
         const pr = await pasteIntoComposer(split ? split.head + ' ' : res.en);
@@ -927,7 +990,8 @@
     if (!f.full) showBox({ title: 'ترجمه فارسی ریپلای', summary: srcText1, summaryLabel: srcLabel1, fa: res.fa, quote: res.quote, note: 'متن تا ۷ ثانیه دیگر در کادر ریپلای گذاشته می‌شود...', compose: { tid: id } });
     const filled0 = await openReplyComposer(art, res.quote);
     await log('composer filled=' + filled0);
-    if (f.full) return submitFull(f, id, replied, filled0); // حالت تمام‌اتوماتیک: ارسال + لایک
+    const plan1 = lastQuotePlan && lastQuotePlan.active ? lastQuotePlan : null;
+    if (f.full && !plan1) return submitFull(f, id, replied, filled0); // حالت تمام‌اتوماتیک: ارسال + لایک (اگر جا انداختن یا «خودت بنویس» روشن باشد، ارسال خودکار انجام نمی‌شود)
     const rr = await resolveFilled(filled0, res.quote);
     const filled = rr.filled;
     if (filled) { replied[id] = Date.now(); await setStore({ xec_replied: replied }); }
@@ -940,8 +1004,9 @@
       fa: res.fa,
       quote: res.quote,
       compose: { tid: id },
+      plan: plan1,
       warn: !filled,
-      note: (filled ? 'متن یک بار در کادر ریپلای گذاشته شد؛ دکمه ارسال با خودت.' : 'متن در کادر قرار نگرفت؛ با دکمه «کپی متن» دستی بگذار.') + (res.model ? ' (مدل: ' + res.model + ')' : '')
+      note: (filled ? (planNote(plan1) || 'متن یک بار در کادر ریپلای گذاشته شد؛ دکمه ارسال با خودت.') : 'متن در کادر قرار نگرفت؛ با دکمه «کپی متن» دستی بگذار.') + (res.model ? ' (مدل: ' + res.model + ')' : '')
     });
   }
 
@@ -992,13 +1057,14 @@
     showBox(Object.assign({ note: 'متن تا ۷ ثانیه دیگر در کادر ریپلای گذاشته می‌شود...' }, boxBase));
     const filled0 = await openReplyComposer(art, res.quote);
     await log('link composer filled=' + filled0);
+    const plan2 = lastQuotePlan && lastQuotePlan.active ? lastQuotePlan : null;
     const rr = await resolveFilled(filled0, res.quote);
     const filled = rr.filled;
     await finishFlow(f, filled ? { ok: true, type: 'link_ok' } : { ok: false, type: 'link_fail', reason: rr.closed ? 'کادر بسته شد و ریپلایی گذاشته نشد' : 'متن در کادر ریپلای قرار نگرفت' });
     if (rr.byUser || rr.closed) return;
     showBox({
-      title: 'ترجمه فارسی ریپلای', summary: srcText, summaryLabel: srcLabel, fa: res.fa, quote: res.quote, compose: { tid: id }, warn: !filled,
-      note: (filled ? 'متن در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.' : 'متن در کادر قرار نگرفت؛ «کپی متن» را بزن، یا ریپلای فارسی خودت را بنویس.') + (res.model ? ' (مدل: ' + res.model + ')' : '')
+      title: 'ترجمه فارسی ریپلای', summary: srcText, summaryLabel: srcLabel, fa: res.fa, quote: res.quote, compose: { tid: id }, plan: plan2, warn: !filled,
+      note: (filled ? (planNote(plan2) || 'متن در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.') : 'متن در کادر قرار نگرفت؛ «کپی متن» را بزن، یا ریپلای فارسی خودت را بنویس.') + (res.model ? ' (مدل: ' + res.model + ')' : '')
     });
   }
 
@@ -1029,16 +1095,19 @@
     const norm = s => (s || '').replace(/\s+/g, ' ').trim();
     for (let i = 0; i < 28; i++) { await sleep(250); if (typingFlag) return 'typing'; } // صبر ۷ ثانیه‌ای؛ اگر کاربر روی کادر فارسی کلیک کرد، متوقف می‌شود
     if (typingFlag) return 'typing';
+    const plan = await quotePlan(text); // تیک‌های جا انداختن / کامنت خودت بنویس
+    lastQuotePlan = plan;
+    if (plan.mode === 'write') return 'write'; // کادر ریپلای باز و خالی می‌ماند تا خودت تایپ کنی
     if (norm(ed.innerText).length === 0) { // فقط یک بار و فقط اگر کادر خالی است
       ed.focus();
       await sleep(300);
       // فقط یک رویداد paste؛ (execCommand در ویرایشگر X گاهی متن را دوبار می‌گذارد)
       const dt = new DataTransfer();
-      dt.setData('text/plain', text);
+      dt.setData('text/plain', plan.place);
       ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }
     await sleep(1000);
-    return norm(ed.innerText).includes(norm(text).slice(0, 10));
+    return norm(ed.innerText).includes(norm(plan.place).slice(0, 10));
   }
 
 
