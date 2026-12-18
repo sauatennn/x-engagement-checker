@@ -835,6 +835,7 @@ function applyTranslatorOnly() {
   $('toTag').textContent = on ? 'فقط مترجم: روشن' : '';
   $('toAssistRow').hidden = !on;
   $('toAssist').checked = settings.assist !== false;
+  $('countInTo').checked = settings.countInTranslator !== false;
   $('spaceTrigger').checked = !!settings.spaceTrigger;
   $('onDemandInject').checked = !!settings.onDemandInject;
   $('onDemandInject').disabled = !settings.spaceTrigger;
@@ -1056,6 +1057,7 @@ $('translatorOnly').addEventListener('change', e => {
   applyTranslatorOnly();
   chrome.storage.local.set({ xec_settings: settings });
 });
+$('countInTo').addEventListener('change', e => { settings.countInTranslator = e.target.checked; chrome.storage.local.set({ xec_settings: settings }); });
 $('spaceTrigger').addEventListener('change', e => { settings.spaceTrigger = e.target.checked; chrome.storage.local.set({ xec_settings: settings }); });
 $('onDemandInject').addEventListener('change', e => { settings.onDemandInject = e.target.checked; applyTranslatorOnly(); chrome.storage.local.set({ xec_settings: settings }); });
 $('toAssist').addEventListener('change', e => {

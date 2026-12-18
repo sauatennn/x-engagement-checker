@@ -9,9 +9,11 @@
   // و فقط کادر ترجمه/خلاصه و جایگذاری ریپلای فارسی→انگلیسی کار می‌کند.
   let TRANSLATOR_ONLY = false;
   let SPACE_TRIGGER = false; // کادر ترجمه/خلاصه فقط با دکمه‌ی Space (داخل صفحه‌ی یک تویت) باز شود، نه با کلیک روی بالن ریپلای
+  let COUNT_IN_TO = true; // در حالت فقط مترجم هم ریپلای‌هایی که خودم می‌فرستم ثبت و شمرده شوند (پیش‌فرض روشن)
+  const countOn = () => !TRANSLATOR_ONLY || COUNT_IN_TO; // ثبت و شمارش ریپلای‌های دستی: همیشه، مگر در حالت فقط مترجم با تیک شمارش خاموش
   const settingsReady = new Promise(res => {
     try {
-      const apply = s => { TRANSLATOR_ONLY = !!(s || {}).translatorOnly; SPACE_TRIGGER = !!(s || {}).spaceTrigger; };
+      const apply = s => { TRANSLATOR_ONLY = !!(s || {}).translatorOnly; SPACE_TRIGGER = !!(s || {}).spaceTrigger; COUNT_IN_TO = (s || {}).countInTranslator !== false; };
       chrome.storage.local.get('xec_settings', r => { void chrome.runtime.lastError; apply(r && r.xec_settings); res(); });
       chrome.storage.onChanged.addListener(ch => { if (ch && ch.xec_settings) apply(ch.xec_settings.newValue); });
     } catch (e) { res(); }
@@ -393,6 +395,13 @@
 
   // تیک «۳ کلمه‌ی آخر دستی»: متن انگلیسیِ ساخته‌شده کامل نمایش داده می‌شود، ولی در کادر ریپلای فقط بخش اولش گذاشته می‌شود
   const OMIT_WORDS = 3;
+  // انتخاب تصادفی ۳ تا ۶ کلمه؛ به طول متنی که نوشته‌ام توجه می‌شود: حداکثر نصف کلمات جا می‌افتد، پس برای متن کوتاه تعداد کمتر (و برای ۱ کلمه هیچ)
+  function pickRandomOmit(words) {
+    const hi = Math.min(6, Math.floor(words / 2));
+    if (hi < 1) return 0;
+    const lo = Math.min(3, hi);
+    return lo + Math.floor(Math.random() * (hi - lo + 1));
+  }
   function splitLastWords(en, n) {
     const words = String(en || '').trim().split(/\s+/).filter(Boolean);
     if (words.length <= n) return null; // متن کوتاه‌تر از این است که چیزی جا بیفتد
@@ -409,7 +418,7 @@
     root.innerHTML = `
       <style>
         *{box-sizing:border-box;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
-        .b{width:350px;max-height:72vh;overflow:auto;background:#15202b;color:#e7e9ea;border:1px solid #38444d;border-radius:12px;padding:12px;box-shadow:0 6px 24px rgba(0,0,0,.6);direction:rtl}
+        .b{width:350px;max-height:calc(100vh - 40px);overflow:auto;background:#15202b;color:#e7e9ea;border:1px solid #38444d;border-radius:12px;padding:12px;box-shadow:0 6px 24px rgba(0,0,0,.6);direction:rtl}
         .b.w{border-color:#e0245e}
         h4{margin:0 0 8px;font-size:13px;color:#8ecdf8}
         .w h4{color:#ff8a8a}
@@ -441,6 +450,8 @@
           <div class="lab" style="margin-top:0">ریپلای من (فارسی): فقط همین متن به انگلیسی و تا حد امکان شبیه نوشته‌ی خودت ترجمه و از نظر قواعد اصلاح می‌شود؛ همه حروف کوچک، بدون خط تیره و هیچ علامتی (فقط برای جمله‌های سوالی علامت سوال مجاز است). خطاب عمومی با کلمه‌ی کامل friend می‌آید، ولی اسم یا واژه‌ای که خودت نوشته‌ای (داداش، خانم، عزیزم ...) همان می‌ماند. با کلیک روی این کادر، جایگذاری خودکار و شمارش ثانیه متوقف می‌شود.</div>
           <textarea placeholder="ریپلایت را به فارسی بنویس..."></textarea>
           <label class="opt"><input type="checkbox" class="omit"><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"><span>کلمه‌ی آخر را خودم دستی وارد می‌کنم</span></label>
+          <label class="opt"><input type="checkbox" class="omitRand"><span>رندم ۳ تا ۶ کلمه جا انداخته می‌شود</span></label>
+          <label class="opt"><input type="checkbox" class="writeSelf"><span>کامنت خودت بنویس</span></label>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
           <div class="st"></div>
         </div>
@@ -461,11 +472,14 @@
     cp.onclick = () => { if (curQuote) navigator.clipboard.writeText(curQuote).then(() => { cp.textContent = 'کپی شد ✓'; }); };
     if (compose) {
       const ta = $q('textarea'), st = $q('.st'), go = $q('.go');
-      const omitCb = $q('.omit'), omitN = $q('.omitN'), omEl = $q('.om');
+      const omitCb = $q('.omit'), omitN = $q('.omitN'), randCb = $q('.omitRand'), writeCb = $q('.writeSelf'), omEl = $q('.om');
       const omitCount = () => Math.min(5, Math.max(1, parseInt(omitN.value, 10) || OMIT_WORDS));
-      getStore('xec_settings').then(r => { const s0 = r.xec_settings || {}; omitCb.checked = !!s0.omitLast; omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS)); }).catch(() => {});
-      const saveOmit = () => { omitN.value = omitCount(); getStore('xec_settings').then(r => { const s2 = r.xec_settings || {}; s2.omitLast = omitCb.checked; s2.omitCount = omitCount(); return setStore({ xec_settings: s2 }); }).catch(() => {}); };
-      omitCb.addEventListener('change', saveOmit);
+      getStore('xec_settings').then(r => { const s0 = r.xec_settings || {}; writeCb.checked = !!s0.writeSelf; omitCb.checked = !writeCb.checked && (!!s0.omitLast || !!s0.omitRandom); randCb.checked = !writeCb.checked && !!s0.omitRandom; omitN.disabled = randCb.checked || writeCb.checked; omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS)); }).catch(() => {});
+      const saveOmit = () => { omitN.value = omitCount(); getStore('xec_settings').then(r => { const s2 = r.xec_settings || {}; s2.omitLast = omitCb.checked; s2.omitRandom = randCb.checked; s2.writeSelf = writeCb.checked; s2.omitCount = omitCount(); return setStore({ xec_settings: s2 }); }).catch(() => {}); };
+      const syncTicks = () => { omitN.disabled = randCb.checked || writeCb.checked; };
+      omitCb.addEventListener('change', () => { if (omitCb.checked) writeCb.checked = false; else randCb.checked = false; syncTicks(); saveOmit(); });
+      randCb.addEventListener('change', () => { if (randCb.checked) { omitCb.checked = true; writeCb.checked = false; } syncTicks(); saveOmit(); });
+      writeCb.addEventListener('change', () => { if (writeCb.checked) { omitCb.checked = false; randCb.checked = false; } syncTicks(); saveOmit(); });
       omitN.addEventListener('change', saveOmit);
       let working = false, lastPing = 0;
       // کلیک روی این کادر = جایگذاری خودکار و شمارش ثانیه‌ی پنل متوقف می‌شود تا ریپلایت را بنویسی
@@ -481,9 +495,19 @@
         st.style.color = '#aab8c2'; st.textContent = 'در حال ترجمه و اصلاح...';
         const res = await askTask('polish', txt);
         if (res.error || !res.en) { working = false; st.style.color = '#ff8a8a'; st.textContent = 'خطا: ' + (res.error || 'پاسخ خالی بود'); return; }
-        const nOmit = omitCount();
-        const split = omitCb.checked ? splitLastWords(res.en, nOmit) : null;
+        const wordsN = String(res.en || '').trim().split(/\s+/).filter(Boolean).length;
+        const nOmit = randCb.checked ? pickRandomOmit(wordsN) : omitCount(); // رندم: بر اساس طول متن؛ ثابت: عدد کادر
+        const split = (omitCb.checked || randCb.checked) && nOmit > 0 ? splitLastWords(res.en, nOmit) : null;
         curQuote = res.en; cp.textContent = 'کپی متن'; // «کپی متن» همیشه متن کامل را کپی می‌کند
+        if (writeCb.checked) { // «کامنت خودت بنویس»: هیچ‌چیز در کادر ریپلای X گذاشته نمی‌شود؛ متن انگلیسی فقط اینجا نشان داده می‌شود
+          qEl.style.display = ''; qEl.textContent = res.en;
+          omEl.textContent = ''; omEl.style.display = 'block';
+          omEl.append(document.createTextNode('کامنت خودت بنویس: '));
+          const bw = document.createElement('b'); bw.textContent = res.en; omEl.append(bw);
+          st.style.color = '#ffd866'; st.textContent = 'چیزی در کادر ریپلای گذاشته نشد؛ متن زرد را خودت تایپ کن، بعد ارسال.';
+          working = false; setTyping(false); userFinish({ placed: true, resume: false });
+          return;
+        }
         qEl.style.display = ''; qEl.textContent = '';
         if (split) { // متن کامل با بخش جاافتاده‌ی هایلایت‌شده + کادر زردِ «خودت بنویس»
           qEl.append(document.createTextNode(split.head + ' '));
@@ -498,7 +522,7 @@
           if (split && pr.clean) { st.style.color = '#ffd866'; st.textContent = `بخش اول گذاشته شد؛ ${nOmit} کلمه‌ی آخر (زرد، بالا) را خودت در کادر ریپلای بنویس، بعد ارسال.`; }
           else if (pr.clean) { st.style.color = '#7ee787'; st.textContent = 'در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.'; }
           else { st.style.color = '#ffb86b'; st.textContent = 'گذاشته شد، ولی متن قبلی هم در کادر مانده؛ قبل از ارسال آن را پاک کن.'; }
-          if (compose.tid && !TRANSLATOR_ONLY) await pushRaw({ type: 'replied', tid: compose.tid }); // در حالت فقط مترجم چیزی ثبت نمی‌شود
+          if (compose.tid && countOn()) await pushRaw({ type: 'replied', tid: compose.tid });
           working = false; setTyping(false); userFinish({ placed: true, resume: false });
         } else {
           working = false; st.style.color = '#ffb86b'; st.textContent = 'ترجمه شد ولی کادر ریپلای پیدا نشد؛ از «کپی متن» استفاده کن.'; }
@@ -1261,13 +1285,13 @@
     const t = e.target;
     if (!t || !t.closest) return;
     const rb = t.closest('[data-testid="reply"]'); // دکمه حباب ریپلای زیر تویت
-    if (rb) { if (!TRANSLATOR_ONLY) onReplyIcon(rb); if (!SPACE_TRIGGER) assistReply(rb); return; } // کادر ترجمه با کلیک بالن (مگر تیک Space روشن باشد)؛ ثبت و شمارش ریپلای فقط خارج از حالت فقط مترجم
+    if (rb) { if (countOn()) onReplyIcon(rb); if (!SPACE_TRIGGER) assistReply(rb); return; } // کادر ترجمه با کلیک بالن (مگر تیک Space روشن باشد)؛ ثبت و شمارش ریپلای فقط خارج از حالت فقط مترجم
     let b = t.closest(SUBMIT_SEL);
     if (!b) { // پشتیبان: دکمه‌ای با متن Reply/Post داخل کادر ارسال
       const r = t.closest('[role="button"], button');
       if (r && SUBMIT_TEXT.test((r.innerText || '').trim()) && (r.closest('[role="dialog"]') || r.closest('[data-testid="toolBar"]') || document.querySelector('[data-testid="tweetTextarea_0"]'))) b = r;
     }
-    if (b && !TRANSLATOR_ONLY) onSubmitIntent(b);
+    if (b && countOn()) onSubmitIntent(b);
   };
   // تیک Space: فقط وقتی داخل صفحه‌ی یک تویت هستی (و در هیچ کادر نوشتنی یا دکمه‌ای نیستی) و Space می‌زنی، کادر ترجمه/خلاصه باز می‌شود.
   // اگر متنی داخل یک کامنت انتخاب کرده باشی همان کامنت، وگرنه خودِ تویتِ باز شده ترجمه/خلاصه می‌شود.
@@ -1297,7 +1321,7 @@
       const art = spaceTargetArticle(e);
       if (art) { e.preventDefault(); e.stopPropagation(); assistReply(null, art); return; }
     }
-    if (TRANSLATOR_ONLY) return;
+    if (!countOn()) return;
     if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
     const b = document.querySelector('[role="dialog"] [data-testid="tweetButton"]') || document.querySelector('[data-testid="tweetButtonInline"]');
     if (b) onSubmitIntent(b);
