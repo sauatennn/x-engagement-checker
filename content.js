@@ -394,12 +394,106 @@
     dt.setData('text/plain', text);
     ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     await sleep(700);
+    try { ed.focus(); const sel = window.getSelection(); sel.selectAllChildren(ed); sel.collapseToEnd(); } catch (e) {} // مکان‌نما آخر متن، تا بقیه را بلافاصله تایپ کنی
     const cur = norm(ed.innerText);
     return { placed: cur.includes(norm(text).slice(0, 10)), clean: cur === norm(text) }; // clean=false یعنی متن قبلی هم در کادر مانده
   }
 
   // تیک «۳ کلمه‌ی آخر دستی»: متن انگلیسیِ ساخته‌شده کامل نمایش داده می‌شود، ولی در کادر ریپلای فقط بخش اولش گذاشته می‌شود
   const OMIT_WORDS = 3;
+  // ---- ابزارهای کادرهای شناور: جابه‌جایی با ماوس، ذخیره‌ی جا و تنظیمات، متن پررنگ‌شده، بالن «متنی که باید بنویسم» ----
+  const hist = []; // سه ترجمه‌ی آخر (فارسی + انگلیسی) برای برگشتن
+  let faOnGlobal = true; // ورودی فارسی (FA) یا انگلیسی (EN) در کادر فارسی؛ بین کادرها یادش می‌ماند
+  const saveSetting = patch => getStore('xec_settings').then(r => setStore({ xec_settings: Object.assign({}, r.xec_settings || {}, patch) })).catch(() => {});
+  const clampPos = (host, left, top) => {
+    const r = host.getBoundingClientRect();
+    return { left: Math.min(Math.max(0, left), Math.max(0, innerWidth - Math.min(r.width, 120))), top: Math.min(Math.max(0, top), Math.max(0, innerHeight - 40)) };
+  };
+  function placeHost(host, pos) {
+    if (!pos || typeof pos.left !== 'number') return;
+    const p = clampPos(host, pos.left, pos.top);
+    host.style.left = p.left + 'px'; host.style.top = p.top + 'px'; host.style.bottom = 'auto';
+    const b = host.shadowRoot && host.shadowRoot.querySelector('.b'); if (b) b.style.maxHeight = Math.max(160, innerHeight - p.top - 16) + 'px';
+  }
+  function makeDraggable(host, handle, onDone) {
+    handle.addEventListener('mousedown', ev => {
+      if (ev.button !== 0 || (ev.target.closest && ev.target.closest('button, input, textarea'))) return;
+      ev.preventDefault();
+      const r = host.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+      const move = m => placeHost(host, { left: m.clientX - dx, top: m.clientY - dy });
+      const up = () => {
+        document.removeEventListener('mousemove', move, true); document.removeEventListener('mouseup', up, true);
+        const r2 = host.getBoundingClientRect(); if (onDone) onDone({ left: Math.round(r2.left), top: Math.round(r2.top) });
+      };
+      document.addEventListener('mousemove', move, true); document.addEventListener('mouseup', up, true);
+    });
+  }
+  // اعداد، $تیکر، #هشتگ، @منشن و نام‌های لاتین درشت‌نویس (پررنگ) می‌شوند تا خلاصه خواناتر باشد
+  function richText(el, text) {
+    el.textContent = '';
+    const s = String(text || ''), re = /([0-9۰-۹][0-9۰-۹.,٫٬%$]*|[$#@][A-Za-z0-9_]{2,}|\b[A-Z][A-Za-z0-9]{2,}\b)/g;
+    let last = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index > last) el.append(document.createTextNode(s.slice(last, m.index)));
+      const b = document.createElement('b'); b.textContent = m[0]; el.append(b);
+      last = m.index + m[0].length;
+    }
+    if (last < s.length) el.append(document.createTextNode(s.slice(last)));
+  }
+  function closeTip() { const t = document.getElementById('xec-tip'); if (t) t.remove(); }
+  // بالن جدا و قابل‌حرکت با متنی که باید خودت بنویسی؛ پیش‌فرض بالای کادر نوشتن ریپلای، و جایی که بکشی ذخیره می‌شود (دابل‌کلیک روی نوار بالا = برگشت به جای خودکار)
+  function showTip({ head, tail, mode }) {
+    closeTip();
+    const host = document.createElement('div');
+    host.id = 'xec-tip';
+    host.style.cssText = 'all:initial;position:fixed;left:16px;top:16px;z-index:2147483647;';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>
+        *{box-sizing:border-box;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
+        .t{width:max-content;max-width:min(560px,92vw);min-width:230px;background:#3a2f00;border:2px solid #ffd866;border-radius:14px;color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.65)}
+        .hd{display:flex;align-items:center;gap:5px;padding:5px 10px;cursor:move;direction:rtl;background:#5b4a00;border-radius:11px 11px 0 0;user-select:none}
+        .hd span{flex:1;font-size:12px;color:#ffd866;font-weight:700}
+        button{border:0;border-radius:6px;background:#7a6400;color:#fff;cursor:pointer;font-size:12px;padding:2px 8px}
+        .body{padding:8px 14px 12px;direction:ltr;text-align:left;font-size:calc(22px + var(--fd,0px));line-height:1.55;font-weight:700;white-space:pre-wrap;word-break:break-word}
+        .ctx{display:block;font-size:.6em;font-weight:400;color:#cbb978;margin-bottom:1px}
+      </style>
+      <div class="t"><div class="hd" title="بکش و هر جا خواستی بگذار؛ دابل‌کلیک: برگشت به جای خودکار"><span class="lbl"></span><button class="fm" title="کوچک‌تر">A−</button><button class="fp" title="بزرگ‌تر">A+</button><button class="cp">کپی</button><button class="x" title="بستن">×</button></div><div class="body"></div></div>`;
+    const $t = s => root.querySelector(s), body = $t('.body'), tx = tail;
+    $t('.lbl').textContent = mode === 'write' ? 'این را در کادر ریپلای بنویس:' : 'ادامه‌ی کامنت را بنویس:';
+    if (mode === 'omit' && head) { const cx = document.createElement('span'); cx.className = 'ctx'; cx.textContent = '… ' + head.trim().split(/\s+/).slice(-6).join(' '); body.append(cx); }
+    body.append(document.createTextNode(tx));
+    let fd = 0;
+    const setFd = v => { fd = Math.min(12, Math.max(-6, v)); body.style.setProperty('--fd', fd + 'px'); };
+    $t('.fm').onclick = () => { setFd(fd - 2); saveSetting({ tipFont: fd }); };
+    $t('.fp').onclick = () => { setFd(fd + 2); saveSetting({ tipFont: fd }); };
+    $t('.cp').onclick = ev => { navigator.clipboard.writeText(tx).then(() => { ev.target.textContent = '✓'; }); };
+    $t('.x').onclick = () => host.remove();
+    document.documentElement.appendChild(host);
+    const anchorNear = () => { // بالای کادر نوشتن ریپلای (اگر جا نبود، زیرش)
+      const tb = document.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"]') || document.querySelector('[data-testid="tweetTextarea_0"]');
+      const r = host.getBoundingClientRect();
+      if (!tb) { placeHost(host, { left: Math.max(8, innerWidth - r.width - 24), top: 90 }); return; }
+      const tr = tb.getBoundingClientRect();
+      const top = tr.top - r.height - 8 >= 8 ? tr.top - r.height - 8 : Math.min(innerHeight - r.height - 8, tr.bottom + 8);
+      placeHost(host, { left: Math.min(Math.max(8, tr.left), Math.max(8, innerWidth - r.width - 8)), top: Math.max(8, top) });
+    };
+    getStore('xec_settings').then(r => {
+      const s = r.xec_settings || {};
+      setFd(typeof s.tipFont === 'number' ? s.tipFont : 0);
+      if (s.tipPos) placeHost(host, s.tipPos); else anchorNear();
+    }).catch(() => anchorNear());
+    makeDraggable(host, $t('.hd'), pos => saveSetting({ tipPos: pos }));
+    $t('.hd').addEventListener('dblclick', () => { saveSetting({ tipPos: null }); anchorNear(); });
+    window.__xecTipClose = closeTip;
+  }
+  // بعد از زدن دکمه‌ی ارسال (Reply)، کادر ترجمه و بالن متن خودکار بسته می‌شوند
+  function closeAssistUi() {
+    const b = document.getElementById('xec-flow-box');
+    if (b) { const ok = b.shadowRoot && b.shadowRoot.querySelector('.ok'); if (ok) ok.click(); else b.remove(); }
+    closeTip();
+  }
+  const scheduleBoxClose = () => { if (document.getElementById('xec-flow-box') || document.getElementById('xec-tip')) setTimeout(closeAssistUi, 900); };
   // کادر زرد: خط اول فقط برچسب است («کامنت خودت بنویس:») و متن انگلیسی از خط بعد شروع می‌شود
   function renderOm(el, label, text) {
     el.textContent = '';
@@ -462,9 +556,10 @@
     return { head: words.slice(0, -n).join(' '), tail: words.slice(-n).join(' ') };
   }
   // کادر گوشه‌ی چپ پایین: خلاصه فارسی تویت، ترجمه ریپلای، و جای نوشتن ریپلای فارسی من
-  function showBox({ title, summary, summaryLabel, fa, quote, warn, note, compose, plan }) {
+  function showBox({ title, summary, summaryLabel, fa, quote, warn, note, compose, plan, autofocus }) {
     const old = document.getElementById('xec-flow-box');
-    if (old) old.remove();
+    let prev = null; // متنی که تا الان در کادر فارسی نوشته شده، با ساخته شدن دوباره‌ی کادر (مثلاً بعد از رسیدن جواب Gemini) نپرد
+    if (old) { try { const r0 = old.shadowRoot, t0 = r0.querySelector('textarea'); prev = { text: t0 ? t0.value : '', focus: !!(t0 && r0.activeElement === t0) }; } catch (e) {} old.remove(); }
     const host = document.createElement('div');
     host.id = 'xec-flow-box';
     host.style.cssText = 'all:initial;position:fixed;left:16px;bottom:16px;z-index:2147483647;';
@@ -477,9 +572,20 @@
         h4{margin:0 0 8px;font-size:13px;color:#8ecdf8}
         .w h4{color:#ff8a8a}
         .lab{font-size:11px;color:#71808c;margin:8px 0 2px}
-        .sum{font-size:13px;line-height:1.8;white-space:pre-wrap;color:#cfd9de;background:#0f1923;border-radius:8px;padding:6px 8px}
-        .fa{font-size:14px;line-height:1.9;white-space:pre-wrap}
-        .q{margin-top:8px;font-size:12px;color:#aab8c2;direction:ltr;text-align:left;white-space:pre-wrap;border-top:1px solid #38444d;padding-top:6px}
+        .hd{display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:move;margin:-4px -4px 6px;padding:4px;user-select:none}
+        .hd h4{margin:0;flex:1}
+        .tools{display:flex;gap:4px;flex:none}
+        button.tb{flex:none;width:26px;padding:3px 0;background:#38444d;font-size:11px}
+        .b.min>*:not(.hd){display:none}
+        .sum{font-size:calc(13px + var(--fd,0px));line-height:1.8;white-space:pre-wrap;color:#cfd9de;background:#0f1923;border-radius:8px;padding:6px 8px}
+        .fa{font-size:calc(14px + var(--fd,0px));line-height:1.9;white-space:pre-wrap}
+        .sum b,.fa b{color:#fff;font-weight:700}
+        .labrow{display:flex;align-items:center;gap:6px;margin:4px 0}
+        button.lang{flex:none;width:36px;padding:2px 0;font-size:10px;background:#5b4a00;color:#ffd866}
+        .hintkeys{font-size:10px;color:#71808c;line-height:1.5}
+        .hist{display:flex;align-items:center;gap:4px;margin-top:6px;font-size:11px;color:#8899a6}
+        button.hb{flex:none;padding:2px 9px;background:#223545;font-size:11px}
+        .q{margin-top:8px;font-size:calc(12px + var(--fd,0px));color:#aab8c2;direction:ltr;text-align:left;white-space:pre-wrap;border-top:1px solid #38444d;padding-top:6px}
         .n{margin-top:6px;font-size:12px;color:#ffb86b}
         .hl{background:#5b4a00;color:#ffd866;border-radius:3px;padding:0 3px;font-size:1.18em;font-weight:700}
         .om{display:none;margin-top:6px;font-size:12px;line-height:1.8;color:#ffd866;background:#3a2f00;border-radius:6px;padding:6px 8px}
@@ -496,25 +602,27 @@
         button.go{margin-top:6px;width:100%;background:#1f8a4c}
       </style>
       <div class="b ${warn ? 'w' : ''}">
-        <h4></h4>
+        <div class="hd" title="بکش و جابه‌جا کن"><h4></h4><span class="tools"><button class="tb fm" title="نوشته کوچک‌تر">A−</button><button class="tb fp" title="نوشته بزرگ‌تر">A+</button><button class="tb mn" title="کوچک کردن کادر">—</button></span></div>
         <div class="lab slab">خلاصه تویت</div><div class="sum"></div>
         <div class="lab flab">ترجمه فارسی</div><div class="fa"></div>
         <div class="q"></div><div class="om"></div><div class="n"></div>
         <div class="cmp">
           <div class="lab" style="margin-top:0">ریپلای من (فارسی): فقط همین متن به انگلیسی و تا حد امکان شبیه نوشته‌ی خودت ترجمه و از نظر قواعد اصلاح می‌شود؛ همه حروف کوچک، بدون خط تیره و هیچ علامتی (فقط برای جمله‌های سوالی علامت سوال مجاز است). خطاب عمومی با کلمه‌ی کامل friend می‌آید، ولی اسم یا واژه‌ای که خودت نوشته‌ای (داداش، خانم، عزیزم ...) همان می‌ماند. با کلیک روی این کادر، جایگذاری خودکار و شمارش ثانیه متوقف می‌شود.</div>
+          <div class="labrow"><button class="lang" title="تغییر ورودی فارسی / انگلیسی (Ctrl+Space)">FA</button><span class="hintkeys">Ctrl+Space = فارسی/انگلیسی · Enter = ترجمه و جایگذاری · Esc = بستن</span></div>
           <textarea placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
           <label class="opt"><input type="checkbox" class="omit"><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"><span>کلمه‌ی آخر را خودم دستی وارد می‌کنم</span></label>
           <label class="opt"><input type="checkbox" class="omitRand"><span>رندم ۳ تا ۶ کلمه جا انداخته می‌شود</span></label>
           <label class="opt"><input type="checkbox" class="writeSelf"><span>کامنت خودت بنویس</span></label>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
           <div class="st"></div>
+          <div class="hist"></div>
         </div>
         <div class="r"><button class="ok">OK</button><button class="cp g">کپی متن</button></div>
       </div>`;
     const $q = s => root.querySelector(s);
     $q('h4').textContent = title || '';
-    if (summary) { $q('.sum').textContent = summary; if (summaryLabel) $q('.slab').textContent = summaryLabel; } else { $q('.slab').remove(); $q('.sum').remove(); }
-    if (fa) $q('.fa').textContent = fa; else { $q('.flab').remove(); $q('.fa').remove(); }
+    if (summary) { richText($q('.sum'), summary); if (summaryLabel) $q('.slab').textContent = summaryLabel; } else { $q('.slab').remove(); $q('.sum').remove(); }
+    if (fa) richText($q('.fa'), fa); else { $q('.flab').remove(); $q('.fa').remove(); }
     const qEl = $q('.q');
     let curQuote = quote || '';
     if (curQuote) qEl.textContent = curQuote; else qEl.style.display = 'none';
@@ -530,6 +638,24 @@
         renderOm(om0, 'کامنت خودت بنویس:', plan.full);
       }
     }
+    if (plan && plan.active && curQuote) showTip({ head: plan.mode === 'omit' ? plan.place : '', tail: plan.mode === 'omit' ? plan.tail : plan.full, mode: plan.mode });
+    {
+      const bEl = $q('.b');
+      let fd = 0;
+      const setFd = v => { fd = Math.min(8, Math.max(-3, v)); bEl.style.setProperty('--fd', fd + 'px'); };
+      const setMin = on => { bEl.classList.toggle('min', on); $q('.mn').textContent = on ? '▢' : '—'; };
+      getStore('xec_settings').then(r => {
+        const s = r.xec_settings || {};
+        setFd(typeof s.boxFont === 'number' ? s.boxFont : 0);
+        setMin(!!s.boxMin);
+        if (s.boxPos) placeHost(host, s.boxPos);
+      }).catch(() => {});
+      $q('.fm').onclick = () => { setFd(fd - 1); saveSetting({ boxFont: fd }); };
+      $q('.fp').onclick = () => { setFd(fd + 1); saveSetting({ boxFont: fd }); };
+      $q('.mn').onclick = () => { const on = !bEl.classList.contains('min'); setMin(on); saveSetting({ boxMin: on }); };
+      makeDraggable(host, $q('.hd'), pos => saveSetting({ boxPos: pos }));
+      $q('.hd').addEventListener('dblclick', () => { host.style.left = '16px'; host.style.top = 'auto'; host.style.bottom = '16px'; bEl.style.maxHeight = ''; saveSetting({ boxPos: null }); });
+    }
     const nEl = $q('.n');
     if (note) nEl.textContent = note; else nEl.remove();
     if (!compose) $q('.cmp').remove();
@@ -538,7 +664,32 @@
     cp.onclick = () => { if (curQuote) navigator.clipboard.writeText(curQuote).then(() => { cp.textContent = 'کپی شد ✓'; }); };
     if (compose) {
       const ta = $q('textarea'), st = $q('.st'), go = $q('.go');
-      ['keydown', 'keyup', 'keypress'].forEach(t => ta.addEventListener(t, ev => { if (t === 'keydown') faKeydown(ev, ta); else ev.stopPropagation(); }));
+      let faOn = faOnGlobal;
+      const langBtn = $q('.lang');
+      const setLang = on => { faOn = on; faOnGlobal = on; langBtn.textContent = on ? 'FA' : 'EN'; ta.style.direction = on ? 'rtl' : 'ltr'; ta.style.textAlign = on ? 'right' : 'left'; };
+      langBtn.onclick = () => { setLang(!faOn); ta.focus(); };
+      setLang(faOn);
+      ['keydown', 'keyup', 'keypress'].forEach(t => ta.addEventListener(t, ev => {
+        if (t !== 'keydown') { ev.stopPropagation(); return; }
+        if ((ev.ctrlKey || ev.metaKey) && ev.code === 'Space') { ev.preventDefault(); ev.stopPropagation(); setLang(!faOn); return; } // فارسی ⇄ انگلیسی
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); ev.stopPropagation(); go.click(); return; } // Enter = ترجمه و جایگذاری (Shift+Enter = خط جدید)
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); $q('.ok').click(); return; }
+        if (faOn) faKeydown(ev, ta); else ev.stopPropagation();
+      }));
+      if (prev && prev.text) ta.value = prev.text;
+      if (autofocus || (prev && prev.focus)) setTimeout(() => { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {} }, 60);
+      const histEl = $q('.hist');
+      const renderHist = () => {
+        histEl.textContent = '';
+        if (!hist.length) return;
+        const l = document.createElement('span'); l.textContent = 'ترجمه‌های قبلی:'; histEl.append(l);
+        hist.forEach((h, i) => {
+          const b = document.createElement('button'); b.className = 'hb'; b.textContent = String(i + 1); b.title = h.fa.slice(0, 80);
+          b.onclick = () => { ta.value = h.fa; curQuote = h.en; qEl.style.display = ''; qEl.textContent = h.en; omEl.style.display = 'none'; st.style.color = '#aab8c2'; st.textContent = 'ترجمه‌ی قبلی برگشت؛ «ترجمه و جایگذاری» را دوباره بزن یا «کپی متن».'; cp.textContent = 'کپی متن'; ta.focus(); };
+          histEl.append(b);
+        });
+      };
+      renderHist();
       const omitCb = $q('.omit'), omitN = $q('.omitN'), randCb = $q('.omitRand'), writeCb = $q('.writeSelf'), omEl = $q('.om');
       const omitCount = () => Math.min(5, Math.max(1, parseInt(omitN.value, 10) || OMIT_WORDS));
       getStore('xec_settings').then(r => { const s0 = r.xec_settings || {}; writeCb.checked = !!s0.writeSelf; omitCb.checked = !writeCb.checked && (!!s0.omitLast || !!s0.omitRandom); randCb.checked = !writeCb.checked && !!s0.omitRandom; omitN.disabled = randCb.checked || writeCb.checked; omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS)); }).catch(() => {});
@@ -569,6 +720,8 @@
         if (writeCb.checked) { // «کامنت خودت بنویس»: هیچ‌چیز در کادر ریپلای X گذاشته نمی‌شود؛ متن انگلیسی فقط اینجا نشان داده می‌شود
           qEl.style.display = ''; qEl.textContent = res.en;
           renderOm(omEl, 'کامنت خودت بنویس:', res.en);
+          showTip({ head: '', tail: res.en, mode: 'write' });
+          hist.unshift({ fa: txt, en: res.en }); hist.length = Math.min(hist.length, 3); renderHist();
           st.style.color = '#ffd866'; st.textContent = 'چیزی در کادر ریپلای گذاشته نشد؛ متن زرد را خودت تایپ کن، بعد ارسال.';
           working = false; setTyping(false); userFinish({ placed: true, resume: false });
           return;
@@ -578,7 +731,9 @@
           qEl.append(document.createTextNode(split.head + ' '));
           const hl = document.createElement('span'); hl.className = 'hl'; hl.textContent = split.tail; qEl.append(hl);
           renderOm(omEl, 'جا انداخته شد؛ خودت در کادر ریپلای بعد از متن بنویس:', split.tail);
-        } else { qEl.textContent = res.en; omEl.style.display = 'none'; }
+          showTip({ head: split.head, tail: split.tail, mode: 'omit' });
+        } else { qEl.textContent = res.en; omEl.style.display = 'none'; closeTip(); }
+        hist.unshift({ fa: txt, en: res.en }); hist.length = Math.min(hist.length, 3); renderHist();
         st.textContent = 'در حال جایگذاری...';
         const pr = await pasteIntoComposer(split ? split.head + ' ' : res.en);
         if (pr.placed) {
@@ -1298,10 +1453,10 @@
     const isComment = REPLY_LABEL.test((art.innerText || '').slice(0, 600)) || (!!urlId && !focal);
     const onlyTranslate = isComment || isShortPost(art, text); // کامنت یا پست کمتر از ۳ خط: فقط ترجمه؛ تویت ۳ خط و بیشتر: خلاصه
     const title = isComment ? 'ترجمه کامنت' : (onlyTranslate ? 'ترجمه تویت' : 'خلاصه تویت');
-    showBox({ title, fa: 'در حال دریافت از Gemini...', compose: { tid } });
+    showBox({ title, fa: 'در حال دریافت از Gemini...', compose: { tid }, autofocus: true });
     const res = await askTask(onlyTranslate ? 'translate' : 'summary', text);
-    if (res.error || !res.fa) { showBox({ title, fa: 'خطا: ' + (res.error || 'پاسخ خالی بود'), warn: true, compose: { tid } }); return; }
-    showBox(onlyTranslate ? { title, fa: res.fa, compose: { tid } } : { title, summary: res.fa, compose: { tid } });
+    if (res.error || !res.fa) { showBox({ title, fa: 'خطا: ' + (res.error || 'پاسخ خالی بود'), warn: true, compose: { tid }, autofocus: true }); return; }
+    showBox(onlyTranslate ? { title, fa: res.fa, compose: { tid }, autofocus: true } : { title, summary: res.fa, compose: { tid }, autofocus: true });
   }
 
   // مسیر ۱: کلیک روی دکمه ریپلای (حباب) زیر تویت = ریپلای حساب می‌شود (نیازی به بسته شدن کادر نیست)
@@ -1360,7 +1515,7 @@
       const r = t.closest('[role="button"], button');
       if (r && SUBMIT_TEXT.test((r.innerText || '').trim()) && (r.closest('[role="dialog"]') || r.closest('[data-testid="toolBar"]') || document.querySelector('[data-testid="tweetTextarea_0"]'))) b = r;
     }
-    if (b && countOn()) onSubmitIntent(b);
+    if (b) { if (countOn()) onSubmitIntent(b); scheduleBoxClose(); }
   };
   // تیک Space: فقط وقتی داخل صفحه‌ی یک تویت هستی (و در هیچ کادر نوشتنی یا دکمه‌ای نیستی) و Space می‌زنی، کادر ترجمه/خلاصه باز می‌شود.
   // اگر متنی داخل یک کامنت انتخاب کرده باشی همان کامنت، وگرنه خودِ تویتِ باز شده ترجمه/خلاصه می‌شود.
@@ -1390,6 +1545,7 @@
       const art = spaceTargetArticle(e);
       if (art) { e.preventDefault(); e.stopPropagation(); assistReply(null, art); return; }
     }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !(e.target && e.target.closest && e.target.closest('#xec-flow-box'))) scheduleBoxClose();
     if (!countOn()) return;
     if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
     const b = document.querySelector('[role="dialog"] [data-testid="tweetButton"]') || document.querySelector('[data-testid="tweetButtonInline"]');
