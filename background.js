@@ -125,6 +125,7 @@ Respond ONLY with a JSON object, no markdown, in this exact shape:
 {"ok": boolean, "quote": string, "fa": string, "summary": string, "reason": string}
 - quote: the exact text to publish as the reply, at most 270 characters.
 - fa: a natural Persian translation of quote.
+- Write quote in natural, casual English, the way a native speaker would reply on X (common phrasing and prepositions, not stiff and not word for word). If the rules ask for lowercase letters, still always capitalize the pronoun I and its contractions (I, I'm, I'll, I've, I'd).
 - Do not guess the author's gender. Never address them with gendered words such as sir, madam, maam, bro, dude, girl, queen, king. If you address them directly, use the word friend, and only when it fits naturally.
 - summary: a Persian summary of the original post in at most 5 short lines (separate the lines with a newline) that covers its key points: the main claim, important facts, numbers, names and the conclusion.
 - reason: if ok is false, a short Persian explanation of why a quote could not be written (rules forbid it, post is an ad, no meaningful content, etc.). Otherwise an empty string.`;
@@ -178,7 +179,7 @@ function enforceRules(text, rules) {
   let t = String(text || '');
   const r = String(rules || '');
   if (!r.trim()) return t;
-  if (/(lower\s*case|حروف\s*کوچک)/i.test(r)) t = t.toLowerCase();
+  if (/(lower\s*case|حروف\s*کوچک)/i.test(r)) t = t.toLowerCase().replace(/\bi\b(?!\.\w)/g, 'I'); // ضمیر I بزرگ می‌ماند
   const noDash = /(no|without|avoid|don'?t use|never use|not use)[^.\n]{0,20}(dash|hyphen)/i.test(r)
     || /(بدون|نداشته\s*باشد|نگذار|نزن|استفاده\s*نکن|نباشد)[^.\n]{0,25}(خط\s*تیره|دش)/.test(r)
     || /(خط\s*تیره|دش)[^.\n]{0,25}(نداشته|نگذار|نزن|استفاده\s*نکن|نباشد|ممنوع)/.test(r);
@@ -195,17 +196,15 @@ function neutralizeAddress(text) {
     .replace(new RegExp('\\b(hey|hi|hello|yo|thanks|thank you|thx|cheers)\\s*,?\\s+(?:' + ADDR + ')\\b', 'gi'), '$1 friend'); // "hey bro"
 }
 
-// ترجمه‌ی ریپلای فارسیِ من: فقط حروف کوچک، بدون خط تیره و هیچ علامتی؛ فقط علامت سؤال برای جمله‌های پرسشی مجاز است.
+// ترجمه‌ی ریپلای فارسیِ من: فقط حروف کوچک؛ علامت‌ها (ویرگول، نقطه، تعجب، سوال، آپوستروف و ...) همان‌طور که خودم نوشته‌ام می‌مانند.
 // خطابی که خودم نوشته‌ام (اسم، داداش، برادر، خانم، عزیزم ...) دست‌نخورده می‌ماند؛ خطاب عمومی با کلمه‌ی کامل friend می‌آید (نه fr)
 function cleanPlain(text) {
   let t = String(text || '').toLowerCase();
-  t = t.replace(/\bfr\b/g, 'friend');                 // اگر مدل اشتباهاً fr نوشت
-  t = t.replace(/['’`]/g, '');                         // dont ، im
-  t = t.replace(/[؟？]/g, '?');                        // علامت سؤال فارسی/عریض ← ?
-  t = t.replace(/[^\p{L}\p{N}\s?]/gu, ' ');            // خط تیره، نقطه، ویرگول، ایموجی و ... حذف می‌شوند (فقط ? می‌ماند)
-  t = t.replace(/\s*\?[\s?]*/g, '? ');                // «word ?» ← «word?» ، «??» ← «?»
-  t = t.replace(/^\?\s*/, '');                        // علامت سؤالِ تنها در ابتدای متن بی‌معنی است
-  return t.replace(/\s+/g, ' ').trim();
+  t = t.replace(/\bi\b(?!\.\w)/g, 'I');                           // ضمیر I (و I'm ،I'll ،I've ،I'd) همیشه بزرگ می‌ماند
+  t = t.replace(/\bfr\b/g, 'friend');                      // اگر مدل اشتباهاً fr نوشت
+  t = t.replace(/[؟？]/g, '?').replace(/[،]/g, ',').replace(/[؛]/g, ';'); // علامت‌های فارسی ← انگلیسی
+  t = t.replace(/[ \t]+([,.?!])/g, '$1');                   // «word ?» ← «word?» (ایموجی‌های متنی مثل :) و ;) دست‌نخورده می‌مانند)
+  return t.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
 }
 
 async function callGemini({ key, model, rules, tweet }) {
@@ -222,7 +221,7 @@ async function callGemini({ key, model, rules, tweet }) {
 const TASKS = {
   summary: 'You summarize a post for a Persian reader. Respond ONLY with a JSON object {"fa": string}. fa = a Persian summary in at most 5 short lines (separate the lines with a newline) that covers the key points of the post: the main claim, important facts, numbers, names and the conclusion. Do not add hashtags or your own opinion.',
   translate: 'Translate the given comment into natural Persian. Respond ONLY with a JSON object {"fa": string}.',
-  polish: 'The user wrote a short reply in Persian. Translate it into natural English, staying as close as possible to the user\'s own wording, meaning, sentence structure and tone. Only fix grammar and spelling; do not add, remove or invent ideas, greetings or extra sentences. Write ONLY in lowercase letters. Do not use any punctuation or symbols, with one exception: when a sentence is a question, end that sentence with a question mark (?). Use no other punctuation at all: no dashes, no hyphens, no commas, no periods, no exclamation marks, no quotes, no apostrophes, no emojis, no hashtags. Use only letters, numbers, spaces and the question mark for questions (never put a question mark after a statement). Addressing the other person: if the user wrote a name or an explicit term of address (for example a name, brother, sister, sir, madam, lady, dear, my dear), keep it faithfully and do NOT replace it with friend. Only when the user addresses the other person in a generic way without any name or gendered term (for example the Persian words for friend or buddy) write the full word friend. Never use the abbreviation fr. Do not add any address the user did not write. For a third person whose gender is unknown use they. Respond ONLY with a JSON object {"en": string}.'
+  polish: 'The user wrote a short reply in Persian. Translate its MEANING into natural, casual English, the way a native speaker would write it as a reply on X (Twitter). Do not translate word for word and do not copy Persian sentence structure: choose the phrasing and prepositions a native speaker would really use (for example say trade on a phone, not trade with a phone). Keep the user\'s meaning, tone, level of casualness and length; do not add, remove or invent ideas, greetings or extra sentences. Fix grammar and spelling, and make sure the result reads as correct English. Write in lowercase letters, with one exception: the pronoun I and its contractions (I, I\'m, I\'ll, I\'ve, I\'d) must always be capitalized. Punctuation is allowed: keep the punctuation marks, emojis, hashtags and symbols the user wrote (convert Persian punctuation to its English equivalent, for example the Persian comma, question mark and semicolon), and use apostrophes in contractions where English needs them (for example dont becomes don\'t). Do not add punctuation, exclamation marks or emojis the user did not write. Addressing the other person: if the user wrote a name or an explicit term of address (for example a name, brother, sister, sir, madam, lady, dear, my dear), keep it faithfully and do NOT replace it with friend. Only when the user addresses the other person in a generic way without any name or gendered term (for example the Persian words for friend or buddy) write the full word friend. Never use the abbreviation fr. Do not add any address the user did not write. For a third person whose gender is unknown use they. Respond ONLY with a JSON object {"en": string}.'
 };
 async function geminiTask({ key, model, kind, text }) {
   if (!key) return { error: 'کلید Gemini وارد نشده است.' };

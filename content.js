@@ -402,7 +402,6 @@
   // تیک «۳ کلمه‌ی آخر دستی»: متن انگلیسیِ ساخته‌شده کامل نمایش داده می‌شود، ولی در کادر ریپلای فقط بخش اولش گذاشته می‌شود
   const OMIT_WORDS = 3;
   // ---- ابزارهای کادرهای شناور: جابه‌جایی با ماوس، ذخیره‌ی جا و تنظیمات، متن پررنگ‌شده، بالن «متنی که باید بنویسم» ----
-  const hist = []; // سه ترجمه‌ی آخر (فارسی + انگلیسی) برای برگشتن
   let faOnGlobal = true; // ورودی فارسی (FA) یا انگلیسی (EN) در کادر فارسی؛ بین کادرها یادش می‌ماند
   const saveSetting = patch => getStore('xec_settings').then(r => setStore({ xec_settings: Object.assign({}, r.xec_settings || {}, patch) })).catch(() => {});
   const clampPos = (host, left, top) => {
@@ -440,6 +439,15 @@
     }
     if (last < s.length) el.append(document.createTextNode(s.slice(last)));
   }
+  // همه‌ی کادرهای نوشتن ریپلای صفحه: پنجره‌ی بازشو (با بالن ریپلای) و کادر داخل صفحه‌ی تویت. گاهی خودِ tweetTextarea_0 همان کادر قابل‌نوشتن است.
+  function composerEds() {
+    const out = [];
+    document.querySelectorAll('[data-testid="tweetTextarea_0"]').forEach(tb => {
+      const ed = tb.matches('[role="textbox"], [contenteditable="true"]') ? tb : (tb.querySelector('[role="textbox"], [contenteditable="true"]') || tb);
+      if (!out.includes(ed)) out.push(ed);
+    });
+    return out;
+  }
   function closeTip() { const t = document.getElementById('xec-tip'); if (t) t.remove(); }
   // بالن جدا و قابل‌حرکت با متنی که باید خودت بنویسی؛ پیش‌فرض بالای کادر نوشتن ریپلای، و جایی که بکشی ذخیره می‌شود (دابل‌کلیک روی نوار بالا = برگشت به جای خودکار)
   function showTip({ head, tail, mode }) {
@@ -457,12 +465,44 @@
         button{border:0;border-radius:6px;background:#7a6400;color:#fff;cursor:pointer;font-size:12px;padding:2px 8px}
         .body{padding:8px 14px 12px;direction:ltr;text-align:left;font-size:calc(22px + var(--fd,0px));line-height:1.55;font-weight:700;white-space:pre-wrap;word-break:break-word}
         .ctx{display:block;font-size:.6em;font-weight:400;color:#cbb978;margin-bottom:1px}
+        .w.done{opacity:.35;text-decoration:line-through}
+        .w.next{text-decoration:underline;text-decoration-color:#ffd866;text-underline-offset:5px}
+        .hd .fin{color:#7ee787}
       </style>
       <div class="t"><div class="hd" title="بکش و هر جا خواستی بگذار؛ دابل‌کلیک: برگشت به جای خودکار"><span class="lbl"></span><button class="fm" title="کوچک‌تر">A−</button><button class="fp" title="بزرگ‌تر">A+</button><button class="cp">کپی</button><button class="x" title="بستن">×</button></div><div class="body"></div></div>`;
     const $t = s => root.querySelector(s), body = $t('.body'), tx = tail;
-    $t('.lbl').textContent = mode === 'write' ? 'این را در کادر ریپلای بنویس:' : 'ادامه‌ی کامنت را بنویس:';
+    const lblText = mode === 'write' ? 'این را در کادر ریپلای بنویس:' : mode === 'full' ? 'متن انگلیسی ریپلای:' : 'ادامه‌ی کامنت را بنویس:';
+    const lblEl = $t('.lbl'); lblEl.textContent = lblText;
     if (mode === 'omit' && head) { const cx = document.createElement('span'); cx.className = 'ctx'; cx.textContent = '… ' + head.trim().split(/\s+/).slice(-6).join(' '); body.append(cx); }
-    body.append(document.createTextNode(tx));
+    const words = String(tx).trim().split(/\s+/).filter(Boolean), spans = [];
+    words.forEach((w0, i) => { const sp = document.createElement('span'); sp.className = 'w'; sp.textContent = w0; spans.push(sp); body.append(sp); if (i < words.length - 1) body.append(document.createTextNode(' ')); });
+    // پیشرفت تایپ: کلماتی که داخل کادر ریپلای تایپ شده‌اند کم‌رنگ و خط‌خورده می‌شوند، کلمه‌ی بعدی خط‌دار است و آخرش ✓ می‌خورد
+    if (mode !== 'full') {
+      const nz = s2 => String(s2 || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const pre = nz(head), expected = (pre ? pre + ' ' : '') + nz(tx), ends = [];
+      { let pos = pre ? pre.length + 1 : 0; words.forEach(w0 => { pos += nz(w0).length; ends.push(pos); pos += 1; }); }
+      const update = () => {
+        const eds = composerEds();
+        if (!eds.length) return;
+        const prefixLen = t2 => { let k2 = 0; const m2 = Math.min(t2.length, expected.length); while (k2 < m2 && t2[k2] === expected[k2]) k2++; return k2; };
+        const act = document.activeElement;
+        let ed = eds.find(e => e === act || e.contains(act)); // کادری که الان داخلش تایپ می‌کنی (پنجره‌ی بازشو یا کادر داخل صفحه)
+        if (!ed) { // وگرنه کادری که متنش بیشتر به متن مورد انتظار می‌خورد؛ در نبود تفاوت، کادر پنجره‌ی بازشو
+          let best = -1;
+          eds.forEach(e => { const kk = prefixLen(nz(e.innerText)); if (kk > best) { best = kk; ed = e; } });
+          if (best <= 0) ed = eds.find(e => e.closest('[role="dialog"]')) || eds[0];
+        }
+        const k = prefixLen(nz(ed.innerText));
+        let done = 0; ends.forEach(en0 => { if (k >= en0) done++; });
+        spans.forEach((sp, i) => { sp.classList.toggle('done', i < done); sp.classList.toggle('next', i === done); });
+        lblEl.textContent = done === words.length && words.length ? '✓ تمام شد؛ حالا ارسال کن' : lblText;
+        lblEl.classList.toggle('fin', done === words.length && words.length > 0);
+      };
+      update();
+      const onInp = () => { try { update(); } catch (e) {} };
+      document.addEventListener('input', onInp, true);
+      const iv = setInterval(() => { if (!host.isConnected) { clearInterval(iv); document.removeEventListener('input', onInp, true); return; } try { update(); } catch (e) {} }, 400);
+    }
     let fd = 0;
     const setFd = v => { fd = Math.min(12, Math.max(-6, v)); body.style.setProperty('--fd', fd + 'px'); };
     $t('.fm').onclick = () => { setFd(fd - 2); saveSetting({ tipFont: fd }); };
@@ -583,8 +623,17 @@
         .labrow{display:flex;align-items:center;gap:6px;margin:4px 0}
         button.lang{flex:none;width:36px;padding:2px 0;font-size:10px;background:#5b4a00;color:#ffd866}
         .hintkeys{font-size:10px;color:#71808c;line-height:1.5}
-        .hist{display:flex;align-items:center;gap:4px;margin-top:6px;font-size:11px;color:#8899a6}
-        button.hb{flex:none;padding:2px 9px;background:#223545;font-size:11px}
+        select.mode{flex:1;min-width:0;background:#0f1923;color:#ffd866;border:1px solid #5b4a00;border-radius:6px;padding:3px;font-size:12px}
+        button.mic{flex:none;width:30px;padding:2px 0;font-size:12px;background:#223545}
+        button.mic.on{background:#b91c1c}
+        .slots{margin-top:8px}
+        .slotlab{font-size:10px;color:#8899a6;line-height:1.5;margin-bottom:3px}
+        .slotrow{display:flex;gap:3px}
+        .slot{display:flex;flex-direction:column;align-items:center;gap:2px;flex:1}
+        .slot .sn{font-size:9px;color:#71808c}
+        .slot input{width:16px;height:16px;margin:0;accent-color:#ff9f43}
+        button.sb{flex:none;width:18px;height:18px;padding:0;font-size:9px;line-height:1;background:#223545;border-radius:4px}
+        button.sb:disabled{opacity:.3;cursor:default}
         .q{margin-top:8px;font-size:calc(12px + var(--fd,0px));color:#aab8c2;direction:ltr;text-align:left;white-space:pre-wrap;border-top:1px solid #38444d;padding-top:6px}
         .n{margin-top:6px;font-size:12px;color:#ffb86b}
         .hl{background:#5b4a00;color:#ffd866;border-radius:3px;padding:0 3px;font-size:1.18em;font-weight:700}
@@ -592,7 +641,7 @@
         .om b{display:block;margin-top:5px;direction:ltr;unicode-bidi:isolate;text-align:left;color:#fff;font-size:15px;line-height:1.6;font-weight:700;background:#5b4a00;border-radius:4px;padding:3px 8px}
         .opt{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:12px;line-height:1.7;color:#ffb86b;cursor:pointer}
         .opt input[type=checkbox]{margin:0}
-        .opt .omitN{width:44px;padding:3px 4px;text-align:center;background:#0f1923;color:#ffd866;border:1px solid #5b4a00;border-radius:6px;font-size:13px}
+        .omitN{width:44px;padding:3px 4px;text-align:center;background:#0f1923;color:#ffd866;border:1px solid #5b4a00;border-radius:6px;font-size:13px}
         .cmp{margin-top:10px;border-top:1px solid #38444d;padding-top:8px}
         textarea{width:100%;height:64px;resize:vertical;background:#0f1923;color:#e7e9ea;border:1px solid #38444d;border-radius:6px;padding:6px;font-size:13px;direction:rtl}
         .st{margin-top:4px;font-size:11px;color:#7ee787}
@@ -607,15 +656,12 @@
         <div class="lab flab">ترجمه فارسی</div><div class="fa"></div>
         <div class="q"></div><div class="om"></div><div class="n"></div>
         <div class="cmp">
-          <div class="lab" style="margin-top:0">ریپلای من (فارسی): فقط همین متن به انگلیسی و تا حد امکان شبیه نوشته‌ی خودت ترجمه و از نظر قواعد اصلاح می‌شود؛ همه حروف کوچک، بدون خط تیره و هیچ علامتی (فقط برای جمله‌های سوالی علامت سوال مجاز است). خطاب عمومی با کلمه‌ی کامل friend می‌آید، ولی اسم یا واژه‌ای که خودت نوشته‌ای (داداش، خانم، عزیزم ...) همان می‌ماند. با کلیک روی این کادر، جایگذاری خودکار و شمارش ثانیه متوقف می‌شود.</div>
-          <div class="labrow"><button class="lang" title="تغییر ورودی فارسی / انگلیسی (Ctrl+Space)">FA</button><span class="hintkeys">Ctrl+Space = فارسی/انگلیسی · Enter = ترجمه و جایگذاری · Esc = بستن</span></div>
+          <div class="labrow"><button class="lang" title="تغییر ورودی فارسی / انگلیسی (Ctrl+Space)">FA</button><button class="mic" title="تایپ صوتی فارسی (صدا برای تبدیل به متن به سرویس تشخیص گفتار گوگل می‌رود)">🎤</button><span class="hintkeys">Ctrl+Space = فارسی/انگلیسی · Enter = ترجمه و جایگذاری · Esc = بستن</span></div>
           <textarea placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
-          <label class="opt"><input type="checkbox" class="omit"><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"><span>کلمه‌ی آخر را خودم دستی وارد می‌کنم</span></label>
-          <label class="opt"><input type="checkbox" class="omitRand"><span>رندم ۳ تا ۶ کلمه جا انداخته می‌شود</span></label>
-          <label class="opt"><input type="checkbox" class="writeSelf"><span>کامنت خودت بنویس</span></label>
+          <div class="labrow"><span class="hintkeys" style="flex:none">حالت جایگذاری:</span><select class="mode"><option value="full">کل متن در کادر ریپلای گذاشته شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
           <div class="st"></div>
-          <div class="hist"></div>
+          <div class="slots"><div class="slotlab">متن‌های ذخیره‌شده: دکمه‌ی ▶ = بدون ترجمه‌ی دوباره بگذار و بالن را باز کن · تیک زیرش = متن فارسی و ترجمه‌ی فعلی در این جا ذخیره شود</div><div class="slotrow"></div></div>
         </div>
         <div class="r"><button class="ok">OK</button><button class="cp g">کپی متن</button></div>
       </div>`;
@@ -659,13 +705,13 @@
     const nEl = $q('.n');
     if (note) nEl.textContent = note; else nEl.remove();
     if (!compose) $q('.cmp').remove();
-    $q('.ok').onclick = () => { if (compose) { setTyping(false); userFinish({ placed: false, resume: false }); } host.remove(); if (window.__xecOnDemand) setTimeout(() => { try { window.__xecCleanup && window.__xecCleanup(); } catch (e) {} }, 0); }; // حالت تزریق با میانبر: با بستن کادر، شنونده‌های صفحه هم برداشته می‌شوند
+    $q('.ok').onclick = () => { try { if (window.__xecRec) window.__xecRec.stop(); } catch (e) {} if (compose) { setTyping(false); userFinish({ placed: false, resume: false }); } host.remove(); if (window.__xecOnDemand) setTimeout(() => { try { window.__xecCleanup && window.__xecCleanup(); } catch (e) {} }, 0); }; // حالت تزریق با میانبر: با بستن کادر، شنونده‌های صفحه هم برداشته می‌شوند
     const cp = $q('.cp');
     cp.onclick = () => { if (curQuote) navigator.clipboard.writeText(curQuote).then(() => { cp.textContent = 'کپی شد ✓'; }); };
     if (compose) {
       const ta = $q('textarea'), st = $q('.st'), go = $q('.go');
       let faOn = faOnGlobal;
-      const langBtn = $q('.lang');
+      const langBtn = $q('.lang'), micBtn = $q('.mic');
       const setLang = on => { faOn = on; faOnGlobal = on; langBtn.textContent = on ? 'FA' : 'EN'; ta.style.direction = on ? 'rtl' : 'ltr'; ta.style.textAlign = on ? 'right' : 'left'; };
       langBtn.onclick = () => { setLang(!faOn); ta.focus(); };
       setLang(faOn);
@@ -678,27 +724,86 @@
       }));
       if (prev && prev.text) ta.value = prev.text;
       if (autofocus || (prev && prev.focus)) setTimeout(() => { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {} }, 60);
-      const histEl = $q('.hist');
-      const renderHist = () => {
-        histEl.textContent = '';
-        if (!hist.length) return;
-        const l = document.createElement('span'); l.textContent = 'ترجمه‌های قبلی:'; histEl.append(l);
-        hist.forEach((h, i) => {
-          const b = document.createElement('button'); b.className = 'hb'; b.textContent = String(i + 1); b.title = h.fa.slice(0, 80);
-          b.onclick = () => { ta.value = h.fa; curQuote = h.en; qEl.style.display = ''; qEl.textContent = h.en; omEl.style.display = 'none'; st.style.color = '#aab8c2'; st.textContent = 'ترجمه‌ی قبلی برگشت؛ «ترجمه و جایگذاری» را دوباره بزن یا «کپی متن».'; cp.textContent = 'کپی متن'; ta.focus(); };
-          histEl.append(b);
-        });
+      const msg = (t, color) => { st.style.color = color || '#ffb86b'; st.textContent = t; };
+
+      // ---- تایپ صوتی فارسی (Web Speech API مرورگر؛ نیاز به اجازه‌ی میکروفون برای x.com) ----
+      let rec = null, listening = false;
+      micBtn.onclick = () => {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) { msg('این مرورگر تایپ صوتی را پشتیبانی نمی‌کند.'); return; }
+        if (listening && rec) { rec.stop(); return; }
+        rec = new SR(); window.__xecRec = rec;
+        rec.lang = 'fa-IR'; rec.continuous = true; rec.interimResults = true;
+        const base = ta.value ? ta.value.replace(/\s+$/, '') + ' ' : '';
+        let finals = '';
+        rec.onstart = () => { listening = true; micBtn.classList.add('on'); msg('در حال گوش دادن... دوباره روی 🎤 بزن تا تمام شود.', '#7ee787'); };
+        rec.onresult = ev => {
+          let interim = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; if (r.isFinal) finals += r[0].transcript + ' '; else interim += r[0].transcript; }
+          ta.value = (base + finals + interim).replace(/\s+/g, ' ');
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        rec.onerror = ev => {
+          const er = ev && ev.error;
+          if (er === 'not-allowed' || er === 'service-not-allowed') msg('اجازه‌ی میکروفون داده نشده؛ در مرورگر برای x.com میکروفون را مجاز کن.');
+          else if (er === 'no-speech') msg('صدایی شنیده نشد.');
+          else if (er !== 'aborted') msg('خطای تایپ صوتی: ' + er);
+        };
+        rec.onend = () => { listening = false; micBtn.classList.remove('on'); ta.value = ta.value.trim(); ta.focus(); };
+        try { rec.start(); } catch (e) { msg('شروع تایپ صوتی ممکن نشد.'); }
       };
-      renderHist();
-      const omitCb = $q('.omit'), omitN = $q('.omitN'), randCb = $q('.omitRand'), writeCb = $q('.writeSelf'), omEl = $q('.om');
+
+      // ---- حالت جایگذاری (یک انتخابگر به‌جای چند تیک) ----
+      const modeSel = $q('.mode'), omitN = $q('.omitN'), omEl = $q('.om');
       const omitCount = () => Math.min(5, Math.max(1, parseInt(omitN.value, 10) || OMIT_WORDS));
-      getStore('xec_settings').then(r => { const s0 = r.xec_settings || {}; writeCb.checked = !!s0.writeSelf; omitCb.checked = !writeCb.checked && (!!s0.omitLast || !!s0.omitRandom); randCb.checked = !writeCb.checked && !!s0.omitRandom; omitN.disabled = randCb.checked || writeCb.checked; omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS)); }).catch(() => {});
-      const saveOmit = () => { omitN.value = omitCount(); getStore('xec_settings').then(r => { const s2 = r.xec_settings || {}; s2.omitLast = omitCb.checked; s2.omitRandom = randCb.checked; s2.writeSelf = writeCb.checked; s2.omitCount = omitCount(); return setStore({ xec_settings: s2 }); }).catch(() => {}); };
-      const syncTicks = () => { omitN.disabled = randCb.checked || writeCb.checked; };
-      omitCb.addEventListener('change', () => { if (omitCb.checked) writeCb.checked = false; else randCb.checked = false; syncTicks(); saveOmit(); });
-      randCb.addEventListener('change', () => { if (randCb.checked) { omitCb.checked = true; writeCb.checked = false; } syncTicks(); saveOmit(); });
-      writeCb.addEventListener('change', () => { if (writeCb.checked) { omitCb.checked = false; randCb.checked = false; } syncTicks(); saveOmit(); });
-      omitN.addEventListener('change', saveOmit);
+      const syncMode = () => { omitN.style.display = modeSel.value === 'fixed' ? '' : 'none'; };
+      syncMode();
+      getStore('xec_settings').then(r => {
+        const s0 = r.xec_settings || {};
+        modeSel.value = s0.writeSelf ? 'write' : s0.omitRandom ? 'random' : s0.omitLast ? 'fixed' : 'full';
+        omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS));
+        syncMode();
+        const sl = Array.isArray(s0.slots) ? s0.slots : [];
+        for (let i = 0; i < 10; i++) slots[i] = sl[i] && sl[i].fa && sl[i].en ? { fa: String(sl[i].fa), en: String(sl[i].en) } : null;
+        renderSlots();
+      }).catch(() => {});
+      const saveMode = () => {
+        omitN.value = omitCount(); syncMode();
+        const m = modeSel.value;
+        getStore('xec_settings').then(r => { const s2 = r.xec_settings || {}; s2.omitLast = m === 'fixed' || m === 'random'; s2.omitRandom = m === 'random'; s2.writeSelf = m === 'write'; s2.omitCount = omitCount(); return setStore({ xec_settings: s2 }); }).catch(() => {});
+      };
+      modeSel.addEventListener('change', saveMode);
+      omitN.addEventListener('change', saveMode);
+
+      // ---- ۱۰ جای ذخیره‌ی متن‌های پرتکرار: فارسی + ترجمه؛ با دکمه‌ی زیر هر تیک، بدون ارسال به Gemini گذاشته می‌شود ----
+      const slots = Array(10).fill(null), cells = [];
+      let lastTr = null; // آخرین ترجمه‌ی همین کادر: { fa, en }
+      const renderSlots = () => cells.forEach((cl, i) => {
+        const s = slots[i];
+        cl.sk.checked = !!s; cl.sb.disabled = !s;
+        cl.sk.title = s ? 'ذخیره شده؛ تیک را بردار تا پاک شود' : 'تیک بزن تا متن فارسی و ترجمه‌ی فعلی در این جا ذخیره شود';
+        cl.sb.title = s ? 'بگذار: ' + s.fa.slice(0, 70) + ' ← ' + s.en.slice(0, 70) : 'خالی';
+      });
+      const slotRow = $q('.slotrow');
+      for (let i = 0; i < 10; i++) {
+        const cell = document.createElement('div'); cell.className = 'slot';
+        const sn = document.createElement('span'); sn.className = 'sn'; sn.textContent = String(i + 1);
+        const sk = document.createElement('input'); sk.type = 'checkbox'; sk.className = 'sk';
+        const sb = document.createElement('button'); sb.className = 'sb'; sb.textContent = '▶';
+        cell.append(sn, sb, sk); slotRow.append(cell); cells.push({ sk, sb }); // شماره، بالای آن دکمه‌ی ▶، و تیک پایین
+        sk.addEventListener('change', () => {
+          if (sk.checked) {
+            const fa0 = ta.value.trim();
+            if (!lastTr || !fa0 || lastTr.fa !== fa0) { sk.checked = false; msg('اول متن فارسی را با دکمه‌ی سبز ترجمه کن، بعد تیک بزن.'); return; }
+            slots[i] = { fa: lastTr.fa, en: lastTr.en };
+            msg('در جای ' + (i + 1) + ' ذخیره شد.', '#7ee787');
+          } else { slots[i] = null; msg('جای ' + (i + 1) + ' پاک شد.', '#aab8c2'); }
+          saveSetting({ slots }); renderSlots();
+        });
+        sb.addEventListener('click', () => { const s = slots[i]; if (s) { ta.value = s.fa; present(s.fa, s.en, true); } });
+      }
+      renderSlots();
+
       let working = false, lastPing = 0;
       // کلیک روی این کادر = جایگذاری خودکار و شمارش ثانیه‌ی پنل متوقف می‌شود تا ریپلایت را بنویسی
       ta.addEventListener('focus', () => { setTyping(true); st.style.color = '#ffb86b'; st.textContent = 'جایگذاری خودکار و شمارش ثانیه متوقف شد؛ بنویس و دکمه‌ی سبز را بزن.'; });
@@ -706,23 +811,20 @@
       ta.addEventListener('blur', () => {
         if (!ta.value.trim() && !working && typingFlag) { setTyping(false); st.textContent = ''; userFinish({ placed: false, resume: true }); }
       });
-      go.onclick = async () => {
+      // نمایش و جایگذاری یک ترجمه‌ی آماده (چه تازه از Gemini آمده باشد و چه از جای ذخیره‌شده)؛ با حالت جایگذاری انتخاب‌شده
+      const present = async (txt, en, fromSlot) => {
         working = true;
-        const txt = ta.value.trim();
-        if (!txt) { working = false; st.style.color = '#ffb86b'; st.textContent = 'اول ریپلایت را بنویس.'; return; }
-        st.style.color = '#aab8c2'; st.textContent = 'در حال ترجمه و اصلاح...';
-        const res = await askTask('polish', txt);
-        if (res.error || !res.en) { working = false; st.style.color = '#ff8a8a'; st.textContent = 'خطا: ' + (res.error || 'پاسخ خالی بود'); return; }
-        const wordsN = String(res.en || '').trim().split(/\s+/).filter(Boolean).length;
-        const nOmit = randCb.checked ? pickRandomOmit(wordsN) : omitCount(); // رندم: بر اساس طول متن؛ ثابت: عدد کادر
-        const split = (omitCb.checked || randCb.checked) && nOmit > 0 ? splitLastWords(res.en, nOmit) : null;
-        curQuote = res.en; cp.textContent = 'کپی متن'; // «کپی متن» همیشه متن کامل را کپی می‌کند
-        if (writeCb.checked) { // «کامنت خودت بنویس»: هیچ‌چیز در کادر ریپلای X گذاشته نمی‌شود؛ متن انگلیسی فقط اینجا نشان داده می‌شود
-          qEl.style.display = ''; qEl.textContent = res.en;
-          renderOm(omEl, 'کامنت خودت بنویس:', res.en);
-          showTip({ head: '', tail: res.en, mode: 'write' });
-          hist.unshift({ fa: txt, en: res.en }); hist.length = Math.min(hist.length, 3); renderHist();
-          st.style.color = '#ffd866'; st.textContent = 'چیزی در کادر ریپلای گذاشته نشد؛ متن زرد را خودت تایپ کن، بعد ارسال.';
+        lastTr = { fa: txt, en };
+        const mode = modeSel.value;
+        const wordsN = String(en || '').trim().split(/\s+/).filter(Boolean).length;
+        const nOmit = mode === 'random' ? pickRandomOmit(wordsN) : omitCount(); // رندم: بر اساس طول متن؛ ثابت: عدد کادر
+        const split = (mode === 'fixed' || mode === 'random') && nOmit > 0 ? splitLastWords(en, nOmit) : null;
+        curQuote = en; cp.textContent = 'کپی متن'; // «کپی متن» همیشه متن کامل را کپی می‌کند
+        if (mode === 'write') { // «کامنت خودت بنویس»: هیچ‌چیز در کادر ریپلای X گذاشته نمی‌شود؛ متن انگلیسی فقط اینجا و در بالن نشان داده می‌شود
+          qEl.style.display = ''; qEl.textContent = en;
+          renderOm(omEl, 'کامنت خودت بنویس:', en);
+          showTip({ head: '', tail: en, mode: 'write' });
+          msg('چیزی در کادر ریپلای گذاشته نشد؛ متن زرد را خودت تایپ کن، بعد ارسال.', '#ffd866');
           working = false; setTyping(false); userFinish({ placed: true, resume: false });
           return;
         }
@@ -732,18 +834,28 @@
           const hl = document.createElement('span'); hl.className = 'hl'; hl.textContent = split.tail; qEl.append(hl);
           renderOm(omEl, 'جا انداخته شد؛ خودت در کادر ریپلای بعد از متن بنویس:', split.tail);
           showTip({ head: split.head, tail: split.tail, mode: 'omit' });
-        } else { qEl.textContent = res.en; omEl.style.display = 'none'; closeTip(); }
-        hist.unshift({ fa: txt, en: res.en }); hist.length = Math.min(hist.length, 3); renderHist();
-        st.textContent = 'در حال جایگذاری...';
-        const pr = await pasteIntoComposer(split ? split.head + ' ' : res.en);
+        } else {
+          qEl.textContent = en; omEl.style.display = 'none';
+          if (fromSlot) showTip({ head: '', tail: en, mode: 'full' }); else closeTip(); // متن ذخیره‌شده: بالن انگلیسی خودکار باز می‌شود
+        }
+        msg(fromSlot ? 'در حال جایگذاری (متن ذخیره‌شده؛ چیزی به Gemini فرستاده نشد)...' : 'در حال جایگذاری...', '#aab8c2');
+        const pr = await pasteIntoComposer(split ? split.head + ' ' : en);
         if (pr.placed) {
-          if (split && pr.clean) { st.style.color = '#ffd866'; st.textContent = `بخش اول گذاشته شد؛ ${nOmit} کلمه‌ی آخر (زرد، بالا) را خودت در کادر ریپلای بنویس، بعد ارسال.`; }
-          else if (pr.clean) { st.style.color = '#7ee787'; st.textContent = 'در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.'; }
-          else { st.style.color = '#ffb86b'; st.textContent = 'گذاشته شد، ولی متن قبلی هم در کادر مانده؛ قبل از ارسال آن را پاک کن.'; }
+          if (split && pr.clean) msg(`بخش اول گذاشته شد؛ ${nOmit} کلمه‌ی آخر (زرد، بالا) را خودت در کادر ریپلای بنویس، بعد ارسال.`, '#ffd866');
+          else if (pr.clean) msg('در کادر ریپلای گذاشته شد؛ دکمه ارسال و لایک با خودت.', '#7ee787');
+          else msg('گذاشته شد، ولی متن قبلی هم در کادر مانده؛ قبل از ارسال آن را پاک کن.');
           if (compose.tid && countOn()) await pushRaw({ type: 'replied', tid: compose.tid });
           working = false; setTyping(false); userFinish({ placed: true, resume: false });
-        } else {
-          working = false; st.style.color = '#ffb86b'; st.textContent = 'ترجمه شد ولی کادر ریپلای پیدا نشد؛ از «کپی متن» استفاده کن.'; }
+        } else { working = false; msg('ترجمه شد ولی کادر ریپلای پیدا نشد؛ از «کپی متن» یا بالن استفاده کن.'); }
+      };
+      go.onclick = async () => {
+        working = true;
+        const txt = ta.value.trim();
+        if (!txt) { working = false; msg('اول ریپلایت را بنویس.'); return; }
+        msg('در حال ترجمه و اصلاح...', '#aab8c2');
+        const res = await askTask('polish', txt);
+        if (res.error || !res.en) { working = false; msg('خطا: ' + (res.error || 'پاسخ خالی بود'), '#ff8a8a'); return; }
+        await present(txt, res.en, false);
       };
     }
     document.documentElement.appendChild(host);
