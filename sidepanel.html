@@ -397,9 +397,14 @@
       <div class="box">
         <h3>پشتیبان‌گیری</h3>
         <label class="chk"><input type="checkbox" id="bkEnabled"> هر روز ساعت ۱۰ صبح خودکار پشتیبان گرفته شود (اگر مرورگر آن ساعت بسته بود، بعد از باز شدن همان روز).</label>
-        <div class="hint" style="margin-top:6px">محل ذخیره (پوشه داخل Downloads)</div>
-        <input type="text" id="bkFolder" placeholder="XEC-Backup" style="direction:ltr;text-align:left">
-        <div class="hint">فایل در «Downloads / این پوشه / xec-backup-تاریخ.json» ذخیره می‌شود و زیرپوشه هم می‌توانی بنویسی (مثل Work/XEC). کروم به اکستنشن اجازه‌ی نوشتن بیرون از Downloads را نمی‌دهد؛ برای ذخیره روی درایو دیگر، مسیر پیش‌فرض دانلود کروم را از chrome://settings/downloads عوض کن. کلید Gemini در فایل پشتیبان نمی‌رود.</div>
+        <div class="hint" style="margin-top:6px">محل ذخیره (هر پوشه یا درایو که خودت مشخص کنی)</div>
+        <div class="row"><input type="text" id="bkDirName" readonly placeholder="هنوز پوشه‌ای انتخاب نشده" style="direction:ltr;text-align:left"><button id="bkPick" class="gray fixed">انتخاب پوشه</button><button id="bkClear" class="gray fixed">پاک کردن</button></div>
+        <div class="row"><button id="bkGrant" class="orange" hidden>تایید دسترسی به پوشه (یک کلیک)</button></div>
+        <div class="hint" id="bkDirHint"></div>
+        <div class="hint">بعد از انتخاب پوشه، پشتیبان روزانه خودکار و بی‌صدا مستقیم داخل همان پوشه نوشته می‌شود (بدون دانلود و بدون هیچ اعلانی). کروم مسیر کامل را به اکستنشن نمی‌دهد و فقط نام پوشه دیده می‌شود. خودِ ریشه‌ی درایو (مثل D:\) و پوشه‌های اصلی Documents و Downloads قابل انتخاب نیستند؛ یک زیرپوشه بساز (مثل D:\XEC-Backup).</div>
+        <label class="chk"><input type="checkbox" id="bkFallback"> اگر کروم دسترسی به پوشه‌ی انتخابی را نداد (مثلاً بعد از باز شدن دوباره‌ی مرورگر)، پشتیبان بی‌صدا داخل Downloads / پوشه‌ی زیر ذخیره شود.</label>
+        <input type="text" id="bkFolder" placeholder="XEC-Backup" style="direction:ltr;text-align:left" title="پوشه‌ی جایگزین داخل Downloads">
+        <div class="hint">کلید Gemini در فایل پشتیبان نمی‌رود.</div>
         <div class="row"><button id="bkNow" class="green">پشتیبان‌گیری الان</button><button id="bkImport" class="gray">بازگردانی از فایل</button></div>
         <input type="file" id="bkFile" accept=".json,application/json" hidden>
         <div class="hint" id="bkStatus"></div>
@@ -514,6 +519,7 @@
     <div class="hint">⚠ فعلاً فقط خودِ پوشه و نشست‌ها ساخته شده‌اند. رمزها هنوز به هیچ سروری وصل نیستند، پس دیدن لیست ارگانیک طرف مقابل و تیک زدن برای افزودن، بعد از راه‌اندازی سرور در مرحله‌ی بعد فعال می‌شود.</div>
   </div>
 </div>
+<script src="backup-fs.js"></script>
 <script src="sidepanel.js"></script>
 </body>
 </html>

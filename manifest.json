@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X Engagement Checker",
-  "version": "3.26.3",
+  "version": "3.27.1",
   "description": "بررسی کامنت‌های یک پست در X، مدیریت تعامل ارگانیک و ساخت ریتویت با Gemini",
   "permissions": [
     "storage",
@@ -10,7 +10,8 @@
     "unlimitedStorage",
     "downloads",
     "alarms",
-    "offscreen"
+    "offscreen",
+    "downloads.ui"
   ],
   "host_permissions": [
     "https://x.com/*",

@@ -1,3 +1,4 @@
+importScripts('backup-fs.js'); // دسته‌ی پوشه‌ی پشتیبان (IndexedDB) و نوشتن فایل
 // X Engagement Checker — Creators: @NewsTeleC & Claude (Anthropic)
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
@@ -54,29 +55,51 @@ async function waitDownload(id, ms) {
   return null;
 }
 let backupBusy = false;
-async function runBackup() {
-  if (backupBusy) return { ok: false, error: 'یک پشتیبان‌گیری دیگر در حال انجام است.' };
-  backupBusy = true;
-  const st = (await chrome.storage.local.get(BACKUP_KEY))[BACKUP_KEY] || {};
-  const now = new Date();
-  const file = `${safeFolder(st.folder)}/xec-backup-${dayKey(now)}.json`;
-  let res;
+// ترتیب ذخیره: ۱) پوشه‌ی انتخاب‌شده توسط خودم (هر پوشه یا درایو؛ بی‌صدا، بدون دانلود)، ۲) اگر دسترسی نبود و «جایگزین» روشن بود: داخل Downloads با رابط دانلود خاموش (بدون اعلان)
+async function saveViaDownloads(json, file) {
+  const has = chrome.runtime.getContexts ? (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0 : false;
+  if (!has) await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['BLOBS'], justification: 'ساخت فایل پشتیبان برای دانلود' });
+  try { await chrome.downloads.setUiOptions({ enabled: false }); } catch (e) {} // نوار/حباب دانلود نمایش داده نشود
   try {
-    const json = JSON.stringify(await buildBackup());
-    const has = chrome.runtime.getContexts ? (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0 : false;
-    if (!has) await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['BLOBS'], justification: 'ساخت فایل پشتیبان برای دانلود' });
     const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'xec-blob', json });
     if (!r || !r.url) throw new Error((r && r.error) || 'ساخت فایل ممکن نشد');
     const id = await chrome.downloads.download({ url: r.url, filename: file, conflictAction: 'overwrite', saveAs: false });
     const d = await waitDownload(id, 30000);
     if (d && d.state === 'interrupted') throw new Error('دانلود قطع شد: ' + (d.error || ''));
-    res = { ok: true, file, kb: Math.round(json.length / 1024) };
+  } finally {
+    try { await chrome.downloads.setUiOptions({ enabled: true }); } catch (e) {}
+    try { await chrome.offscreen.closeDocument(); } catch (e) {}
+  }
+}
+async function runBackup() {
+  if (backupBusy) return { ok: false, error: 'یک پشتیبان‌گیری دیگر در حال انجام است.' };
+  backupBusy = true;
+  const st = (await chrome.storage.local.get(BACKUP_KEY))[BACKUP_KEY] || {};
+  const now = new Date();
+  const name = `xec-backup-${dayKey(now)}.json`;
+  let res = null, needPerm = false;
+  try {
+    const json = JSON.stringify(await buildBackup());
+    const kb = Math.round(json.length / 1024);
+    let dirH = null;
+    try { dirH = await xecGetDirHandle(); } catch (e) {}
+    if (dirH) {
+      const perm = await xecDirPermission(dirH, false);
+      if (perm === 'granted') {
+        try { await xecWriteFile(dirH, name, json); res = { ok: true, where: `پوشه‌ی «${dirH.name}»`, file: name, kb }; }
+        catch (e) { res = { ok: false, error: 'نوشتن در پوشه‌ی انتخابی ممکن نشد: ' + String((e && e.message) || e) }; }
+      } else { needPerm = true; res = { ok: false, error: 'برای نوشتن در پوشه‌ی انتخابی، در پنل «تایید دسترسی» را بزن.' }; }
+    }
+    if (!res || (!res.ok && st.fallback !== false)) {
+      const dl = `${safeFolder(st.folder)}/${name}`;
+      try { await saveViaDownloads(json, dl); res = { ok: true, where: 'Downloads', file: dl, kb, fellBack: !!dirH }; }
+      catch (e) { if (!res) res = { ok: false, error: String((e && e.message) || e) }; }
+    }
   } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-  try { await chrome.offscreen.closeDocument(); } catch (e) {}
   const cur = (await chrome.storage.local.get(BACKUP_KEY))[BACKUP_KEY] || {};
   await chrome.storage.local.set({ [BACKUP_KEY]: Object.assign({}, cur, {
-    last: Date.now(), lastOk: res.ok, lastDay: res.ok ? dayKey(now) : cur.lastDay,
-    lastStatus: res.ok ? `ذخیره شد: Downloads/${file} (${res.kb} کیلوبایت)` : 'خطا: ' + res.error
+    last: Date.now(), lastOk: res.ok, needPerm, lastDay: res.ok ? dayKey(now) : cur.lastDay,
+    lastStatus: res.ok ? `ذخیره شد: ${res.where} / ${res.file} (${res.kb} کیلوبایت)` + (res.fellBack ? ' — به‌جای پوشه‌ی انتخابی (دسترسی یا نوشتن در آن ممکن نشد)' : '') : 'خطا: ' + res.error
   }) });
   backupBusy = false;
   return res;

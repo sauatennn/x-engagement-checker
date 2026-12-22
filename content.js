@@ -498,11 +498,24 @@
         lblEl.textContent = done === words.length && words.length ? '✓ تمام شد؛ حالا ارسال کن' : lblText;
         lblEl.classList.toggle('fin', done === words.length && words.length > 0);
       };
-      update();
-      const onInp = () => { try { update(); } catch (e) {} };
-      document.addEventListener('input', onInp, true);
-      const iv = setInterval(() => { if (!host.isConnected) { clearInterval(iv); document.removeEventListener('input', onInp, true); return; } try { update(); } catch (e) {} }, 400);
-    }
+      // فقط وقتی تیک «شمارش کلمات» روشن است به کادر ریپلای گوش می‌دهد؛ خاموش = هیچ خواندنی از کادر ریپلای انجام نمی‌شود
+      let iv = null, onInp = null;
+      const stopTrack = () => {
+        if (iv) { clearInterval(iv); iv = null; }
+        if (onInp) { document.removeEventListener('input', onInp, true); onInp = null; }
+        spans.forEach(sp => sp.classList.remove('done', 'next'));
+        lblEl.textContent = lblText; lblEl.classList.remove('fin');
+      };
+      const startTrack = () => {
+        if (iv) return;
+        try { update(); } catch (e) {}
+        onInp = () => { try { update(); } catch (e) {} };
+        document.addEventListener('input', onInp, true);
+        iv = setInterval(() => { if (!host.isConnected) { stopTrack(); return; } try { update(); } catch (e) {} }, 400);
+      };
+      window.__xecTipTrack = on => { if (on) startTrack(); else stopTrack(); };
+      getStore('xec_settings').then(r => { if (((r.xec_settings) || {}).countWords) startTrack(); }).catch(() => {});
+    } else window.__xecTipTrack = () => {};
     let fd = 0;
     const setFd = v => { fd = Math.min(12, Math.max(-6, v)); body.style.setProperty('--fd', fd + 'px'); };
     $t('.fm').onclick = () => { setFd(fd - 2); saveSetting({ tipFont: fd }); };
@@ -660,6 +673,7 @@
           <textarea placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
           <div class="labrow"><span class="hintkeys" style="flex:none">حالت جایگذاری:</span><select class="mode"><option value="full">کل متن در کادر ریپلای گذاشته شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
+          <label class="opt" title="روشن: بالن کلماتی را که در کادر ریپلای تایپ می‌کنی خط می‌زند (به کادر ریپلای گوش می‌دهد). خاموش: هیچ خواندنی از کادر ریپلای انجام نمی‌شود."><input type="checkbox" class="cw"><span>شمارش کلمات</span></label>
           <div class="st"></div>
           <div class="slots"><div class="slotlab">متن‌های ذخیره‌شده: دکمه‌ی ▶ = بدون ترجمه‌ی دوباره بگذار و بالن را باز کن · تیک زیرش = متن فارسی و ترجمه‌ی فعلی در این جا ذخیره شود</div><div class="slotrow"></div></div>
         </div>
@@ -725,6 +739,9 @@
       if (prev && prev.text) ta.value = prev.text;
       if (autofocus || (prev && prev.focus)) setTimeout(() => { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {} }, 60);
       const msg = (t, color) => { st.style.color = color || '#ffb86b'; st.textContent = t; };
+      const cwCb = $q('.cw');
+      getStore('xec_settings').then(r => { cwCb.checked = !!((r.xec_settings) || {}).countWords; }).catch(() => {});
+      cwCb.addEventListener('change', () => { saveSetting({ countWords: cwCb.checked }); if (window.__xecTipTrack) window.__xecTipTrack(cwCb.checked); });
 
       // ---- تایپ صوتی فارسی (Web Speech API مرورگر؛ نیاز به اجازه‌ی میکروفون برای x.com) ----
       let rec = null, listening = false;

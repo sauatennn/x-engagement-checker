@@ -1258,6 +1258,8 @@ function renderMaint() {
     ks.forEach(k => el.appendChild(miniRow(k, arch[k].user, 'آرشیو: ' + agoText(arch[k].at), [miniBtn('بازگرداندن', 'gray', () => restoreUser(k))])));
   });
   $('bkEnabled').checked = bk.enabled !== false;
+  $('bkFallback').checked = bk.fallback !== false;
+  refreshBkDir();
   const f = $('bkFolder'); if (document.activeElement !== f) f.value = bk.folder || 'XEC-Backup';
   $('bkStatus').textContent = bk.lastStatus ? ((bk.lastOk === false ? '⚠ ' : '✓ ') + bk.lastStatus + (bk.last ? ' — ' + new Date(bk.last).toLocaleString('fa-IR') : '')) : 'هنوز پشتیبانی گرفته نشده؛ پشتیبان خودکار بعدی ساعت ۱۰ صبح است.';
 }
@@ -1274,10 +1276,44 @@ $('arcNow').onclick = () => {
 const saveBk = patch => chrome.storage.local.get('xec_backup', r => chrome.storage.local.set({ xec_backup: Object.assign({}, r.xec_backup || {}, patch) }));
 $('bkEnabled').addEventListener('change', e => saveBk({ enabled: e.target.checked }));
 $('bkFolder').addEventListener('change', e => saveBk({ folder: e.target.value.trim() || 'XEC-Backup' }));
-$('bkNow').onclick = () => {
+async function refreshBkDir() { // نام پوشه‌ی انتخاب‌شده و وضعیت دسترسی (کروم مسیر کامل را نمی‌دهد)
+  try {
+    const h = await xecGetDirHandle();
+    $('bkDirName').value = h ? h.name : '';
+    $('bkClear').disabled = !h;
+    const perm = h ? await xecDirPermission(h, false) : null;
+    $('bkGrant').hidden = !(h && perm !== 'granted');
+    $('bkDirHint').textContent = !h ? '' : perm === 'granted'
+      ? 'دسترسی فعال است؛ پشتیبان روزانه بی‌صدا در همین پوشه نوشته می‌شود.'
+      : 'کروم برای نوشتن در این پوشه دوباره تایید می‌خواهد (معمولاً بعد از باز شدن دوباره‌ی مرورگر). «تایید دسترسی» را بزن.';
+  } catch (e) {}
+}
+async function backupNowUi() {
   const b = $('bkNow'); b.disabled = true; $('bkStatus').textContent = 'در حال پشتیبان‌گیری…';
-  chrome.runtime.sendMessage({ type: 'xec-backup-now' }, res => { void chrome.runtime.lastError; b.disabled = false; if (!res) $('bkStatus').textContent = 'پاسخی از اکستنشن نیامد؛ دوباره امتحان کن.'; });
+  try { const h = await xecGetDirHandle(); if (h) await xecDirPermission(h, true); } catch (e) {} // اگر دسترسی نبود، همین‌جا (با کلیک خودت) تایید گرفته می‌شود
+  chrome.runtime.sendMessage({ type: 'xec-backup-now' }, res => { void chrome.runtime.lastError; b.disabled = false; if (!res) $('bkStatus').textContent = 'پاسخی از اکستنشن نیامد؛ دوباره امتحان کن.'; refreshBkDir(); });
+}
+$('bkNow').onclick = backupNowUi;
+$('bkPick').onclick = async () => {
+  if (!window.showDirectoryPicker) { alert('این مرورگر انتخاب پوشه را پشتیبانی نمی‌کند.'); return; }
+  try {
+    const h = await window.showDirectoryPicker({ id: 'xec-backup', mode: 'readwrite' });
+    await xecSetDirHandle(h);
+    await refreshBkDir();
+    backupNowUi(); // یک پشتیبان آزمایشی، تا مطمئن شوی محل درست کار می‌کند
+  } catch (e) { if (!e || e.name !== 'AbortError') alert('انتخاب پوشه ممکن نشد: ' + ((e && e.message) || e)); }
 };
+$('bkClear').onclick = async () => {
+  if (!confirm('پوشه‌ی انتخابی پاک شود؟ (فایل‌های پشتیبان قبلی دست‌نخورده می‌مانند؛ بعدش پشتیبان فقط داخل Downloads ذخیره می‌شود.)')) return;
+  await xecClearDirHandle(); await refreshBkDir();
+};
+$('bkGrant').onclick = async () => {
+  const h = await xecGetDirHandle(); if (!h) return;
+  const p = await xecDirPermission(h, true);
+  await refreshBkDir();
+  if (p === 'granted') backupNowUi();
+};
+$('bkFallback').addEventListener('change', e => saveBk({ fallback: e.target.checked }));
 $('bkImport').onclick = () => $('bkFile').click();
 $('bkFile').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
