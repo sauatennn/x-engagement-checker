@@ -285,9 +285,22 @@ async function listModels(key) {
   return { models: names };
 }
 
+// برگردان فارسیِ ریپلای انگلیسی (برای مقایسه با متن خودم)؛ نتیجه نگه داشته می‌شود تا دوباره درخواست نشود
+async function backFa(en) {
+  const st = await chrome.storage.local.get(['xec_gemini', 'xec_bt']);
+  const cache = Array.isArray(st.xec_bt) ? st.xec_bt : [];
+  const hit = cache.find(x => x.en === en);
+  if (hit) return { fa: hit.fa };
+  const g = st.xec_gemini || {};
+  const res = await geminiTask({ key: g.key, model: g.model, kind: 'translate', text: en });
+  if (res.fa) await chrome.storage.local.set({ xec_bt: cache.concat({ en, fa: res.fa }).slice(-50) });
+  return res;
+}
+
 const XEC_VERSION = chrome.runtime.getManifest().version; // همیشه همان شماره‌ی manifest.json
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.type === 'xec_backfa') { backFa(String(msg.en || '')).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }
   if (msg.type === 'version') { reply({ version: XEC_VERSION }); return; }
   if (msg.type === 'whoami') { reply({ tabId: sender.tab ? sender.tab.id : null }); return; }
   if (msg.type === 'gemini') { callGemini(msg).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }

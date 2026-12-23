@@ -4,6 +4,19 @@
   const $ = id => document.getElementById(id);
   let tip = null, fd = 0, kbMode = false, onKey = null;
   const note = document.querySelector('.note'), noteClick = note.textContent;
+  let btEn = '';
+  function backFa() {
+    const full = tip && tip.tail ? (tip.mode === 'omit' && tip.head ? tip.head.trim() + ' ' : '') + tip.tail : '';
+    if (full === btEn) return;
+    btEn = full;
+    $('bt').textContent = full ? 'معنی: ...' : '';
+    if (!full) return;
+    chrome.runtime.sendMessage({ type: 'xec_backfa', en: full }, x => {
+      void chrome.runtime.lastError;
+      if (btEn !== full) return;
+      $('bt').textContent = x && x.fa ? 'معنی: ' + x.fa : 'معنی دریافت نشد' + (x && x.error ? ': ' + x.error : '');
+    });
+  }
   const setKb = v => { kbMode = v; $('kb').checked = v; note.textContent = v ? 'در صفحه‌ی X تایپ کن؛ حرف‌ها یکی‌یکی خاموش می‌شوند.' : noteClick; render(); };
   chrome.runtime.onMessage.addListener(m => { if (m && m.type === 'xec_key' && onKey) onKey(m); });
   window.addEventListener('keydown', e => { if (onKey) onKey({ key: e.key, code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey }); });
@@ -90,8 +103,8 @@
   chrome.storage.local.get(['xec_tip', 'xec_settings'], r => {
     const s = r.xec_settings || {};
     setFd(typeof s.tipFont === 'number' ? s.tipFont : 0);
-    tip = r.xec_tip || null; setKb(!!s.kbMode);
+    tip = r.xec_tip || null; setKb(!!s.kbMode); backFa();
   });
-  chrome.storage.onChanged.addListener(ch => { if (ch.xec_settings) { const v = !!(ch.xec_settings.newValue || {}).kbMode; if (v !== kbMode) setKb(v); } if (ch.xec_tip) { tip = ch.xec_tip.newValue || null; render(); } });
+  chrome.storage.onChanged.addListener(ch => { if (ch.xec_settings) { const v = !!(ch.xec_settings.newValue || {}).kbMode; if (v !== kbMode) setKb(v); } if (ch.xec_tip) { tip = ch.xec_tip.newValue || null; render(); backFa(); } });
   xecRememberBounds('P');
 })();

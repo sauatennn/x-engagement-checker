@@ -469,8 +469,9 @@
         .c.next{text-decoration:underline;text-decoration-color:#ffd866;text-decoration-thickness:3px;text-underline-offset:5px}
         .c.bad{background:#b91c1c;border-radius:3px;opacity:1}
         .hd .fin{color:#7ee787}
+        .bt{width:0;min-width:100%;height:40px;overflow:auto;padding:3px 12px;border-top:1px solid #7a6400;direction:rtl;text-align:right;font-size:12px;font-weight:400;line-height:17px;color:#cbb978}
       </style>
-      <div class="t"><div class="hd" title="بکش و هر جا خواستی بگذار؛ دابل‌کلیک: برگشت به جای خودکار"><span class="lbl"></span><button class="fm" title="کوچک‌تر">A−</button><button class="fp" title="بزرگ‌تر">A+</button><button class="cp">کپی</button><button class="x" title="بستن">×</button></div><div class="body"></div></div>`;
+      <div class="t"><div class="hd" title="بکش و هر جا خواستی بگذار؛ دابل‌کلیک: برگشت به جای خودکار"><span class="lbl"></span><button class="fm" title="کوچک‌تر">A−</button><button class="fp" title="بزرگ‌تر">A+</button><button class="cp">کپی</button><button class="x" title="بستن">×</button></div><div class="body"></div><div class="bt"></div></div>`;
     const $t = s => root.querySelector(s), body = $t('.body'), tx = tail;
     const lblText = mode === 'write' ? 'این را در کادر ریپلای بنویس:' : mode === 'full' ? 'متن انگلیسی ریپلای:' : 'ادامه‌ی کامنت را بنویس:';
     const lblEl = $t('.lbl'); lblEl.textContent = lblText;
@@ -577,6 +578,9 @@
       window.__xecTipTrack = (count, kb) => { if (count || kb) startTrack(!!kb); else stopTrack(); };
       getStore('xec_settings').then(r => { const s = r.xec_settings || {}; if (s.countWords || s.kbMode) startTrack(!!s.kbMode); }).catch(() => {});
     } else window.__xecTipTrack = () => {};
+    const bt = $t('.bt'), fullEn = (mode === 'omit' && head ? head.trim() + ' ' : '') + tx;
+    bt.textContent = 'معنی: ...';
+    chrome.runtime.sendMessage({ type: 'xec_backfa', en: fullEn }, x => { void chrome.runtime.lastError; bt.textContent = x && x.fa ? 'معنی: ' + x.fa : 'معنی دریافت نشد' + (x && x.error ? ': ' + x.error : ''); });
     let fd = 0;
     const setFd = v => { fd = Math.min(12, Math.max(-6, v)); body.style.setProperty('--fd', fd + 'px'); };
     $t('.fm').onclick = () => { setFd(fd - 2); saveSetting({ tipFont: fd }); };
