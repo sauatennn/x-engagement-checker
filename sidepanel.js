@@ -829,7 +829,9 @@ function syncFolds() {
 
 function applyTranslatorOnly() {
   const on = !!settings.translatorOnly;
-  document.body.classList.toggle('to-only', on);
+  document.body.classList.toggle('to-only', on || !!settings.offPage);
+  $('offPage').checked = !!settings.offPage;
+  $('offHint').textContent = settings.offPage ? 'فعال است: متن را روی X انتخاب کن، راست‌کلیک و «ترجمه/خلاصه با Gemini (پنجره‌ی جدا)» را بزن، یا Alt+T و چسباندن. صفحه‌های بازِ X را یک‌بار Refresh کن تا اسکریپت قبلی از آن‌ها برود. بقیه‌ی بخش‌های اکستنشن تا خاموش کردن این تیک کار نمی‌کنند.' : '';
   $('translatorOnly').checked = on;
   $('toHint').hidden = !on;
   $('toTag').textContent = on ? 'فقط مترجم: روشن' : '';
@@ -1047,6 +1049,17 @@ $('autoSessToggle').addEventListener('change', e => {
 });
 
 // حالت فقط مترجم: همه‌ی بخش‌های دیگر (در پنل و در صفحه‌ی X) خاموش می‌شوند؛ کارهای در حال اجرا هم متوقف می‌شوند
+$('offPage').addEventListener('change', e => {
+  settings.offPage = e.target.checked;
+  if (settings.offPage) { // کارهای در حال اجرا که به صفحه‌ی X وابسته‌اند متوقف می‌شوند
+    if (auto.running) auto.stop = true;
+    if (typeof scanAll !== 'undefined' && scanAll.running) scanAll.stop = true;
+    if (runningSid) toTab(runningSid, { type: 'stopScroll' }, () => { runningSid = null; renderAll(); });
+  }
+  applyTranslatorOnly();
+  chrome.storage.local.set({ xec_settings: settings });
+});
+$('openTrWin').onclick = () => chrome.runtime.sendMessage({ type: 'xec-open-translate' }, res => { void chrome.runtime.lastError; if (res && !res.ok) alert('باز کردن پنجره ممکن نشد: ' + res.error); });
 $('translatorOnly').addEventListener('change', e => {
   settings.translatorOnly = e.target.checked;
   if (settings.translatorOnly) {

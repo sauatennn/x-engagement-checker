@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>متنی که باید بنویسی</title>
+<style>
+  *{box-sizing:border-box;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
+  html,body{margin:0;height:100%;background:#3a2f00;color:#fff}
+  .hd{display:flex;align-items:center;gap:6px;padding:6px 10px;background:#5b4a00;color:#ffd866;font-size:12px;font-weight:700}
+  .hd span{flex:1}
+  button{border:0;border-radius:6px;background:#7a6400;color:#fff;cursor:pointer;font-size:12px;padding:3px 9px}
+  .body{padding:10px 16px 14px;direction:ltr;text-align:left;font-size:calc(26px + var(--fd,0px));line-height:1.55;font-weight:700;white-space:pre-wrap;word-break:break-word}
+  .ctx{display:block;font-size:.6em;font-weight:400;color:#cbb978;margin-bottom:2px}
+  .w{cursor:pointer}
+  .w.done{opacity:.35;text-decoration:line-through}
+  .fin{color:#7ee787}
+  .note{padding:0 16px 8px;font-size:11px;color:#cbb978}
+</style></head><body>
+<div class="hd"><span id="lbl">منتظر متن...</span><button id="fm" title="کوچک‌تر">A−</button><button id="fp" title="بزرگ‌تر">A+</button><button id="rs" title="خط‌ها را پاک کن">↺</button><button id="cp">کپی</button></div>
+<div class="body" id="body"></div>
+<div class="note">روی هر کلمه‌ای که نوشتی کلیک کن تا خط بخورد.</div>
+<script src="winutil.js"></script>
+<script src="tip.js"></script>
+</body></html>

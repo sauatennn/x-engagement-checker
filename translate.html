@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>ترجمه و خلاصه</title>
+<style>
+  *{box-sizing:border-box;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
+  html,body{margin:0;background:#15202b;color:#e7e9ea;font-size:13px}
+  body{padding:10px 12px 16px;--fd:0px}
+  h1{font-size:15px;margin:0;color:#ff9f43}
+  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .lab{font-size:11px;color:#8899a6;margin:8px 0 3px;line-height:1.6}
+  textarea,select,input[type=number]{width:100%;background:#0f1923;color:#e7e9ea;border:1px solid #38444d;border-radius:8px;padding:7px;font-size:calc(13px + var(--fd))}
+  textarea{resize:vertical;min-height:70px}
+  #src{direction:ltr;text-align:left}
+  button{background:#38444d;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px}
+  button.green{background:#1e7a45;width:100%;padding:9px;font-size:13px;margin-top:8px}
+  button:disabled{opacity:.35;cursor:default}
+  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px}
+  .out{margin-top:8px;background:#0f1923;border-radius:8px;padding:8px 10px;font-size:calc(14px + var(--fd));line-height:1.9;white-space:pre-wrap;min-height:20px}
+  .out b{color:#fff}
+  hr{border:0;border-top:1px solid #38444d;margin:12px 0}
+  #fa{font-size:calc(14px + var(--fd))}
+  .labrow{display:flex;align-items:center;gap:6px;margin:4px 0}
+  button.lang{width:38px;padding:3px 0;background:#5b4a00;color:#ffd866;font-size:11px}
+  button.mic{width:32px;padding:3px 0;background:#223545}
+  button.mic.on{background:#b91c1c}
+  .hintkeys{font-size:10px;color:#71808c;line-height:1.5}
+  select#mode{flex:1;min-width:0;color:#ffd866;border-color:#5b4a00;padding:4px}
+  input#omitN{width:52px;text-align:center;color:#ffd866;border-color:#5b4a00;padding:4px}
+  #en{direction:ltr;text-align:left;margin-top:8px;background:#0f1923;border-radius:8px;padding:8px 10px;font-size:calc(14px + var(--fd));line-height:1.6;white-space:pre-wrap;min-height:20px}
+  .hl{background:#5b4a00;color:#ffd866;border-radius:3px;padding:0 3px;font-weight:700}
+  #st{margin-top:6px;font-size:12px;line-height:1.7;min-height:18px}
+  .slots{margin-top:10px}
+  .slotlab{font-size:10px;color:#8899a6;line-height:1.5;margin-bottom:3px}
+  .slotrow{display:flex;gap:3px}
+  .slot{display:flex;flex-direction:column;align-items:center;gap:3px;flex:1}
+  .slot .sn{font-size:9px;color:#71808c}
+  .slot input{width:16px;height:16px;margin:0;accent-color:#ff9f43}
+  button.sb{width:22px;height:22px;padding:0;font-size:10px;background:#223545;border-radius:5px}
+</style></head><body>
+<div class="top"><h1>ترجمه و خلاصه (پنجره‌ی جدا)</h1><div><button id="fm" title="نوشته کوچک‌تر">A−</button> <button id="fp" title="نوشته بزرگ‌تر">A+</button></div></div>
+
+<div class="lab">متن تویت یا کامنت: روی X انتخابش کن، راست‌کلیک و «ترجمه/خلاصه با Gemini» (یا Alt+T و چسباندن).</div>
+<textarea id="src" rows="4" placeholder="متن تویت اینجا"></textarea>
+<div class="row"><button id="paste">چسباندن از کلیپ‌بورد</button><button id="doTr">ترجمه</button><button id="doSum">خلاصه</button><button id="clr">پاک</button></div>
+<div class="lab" id="outLab"></div>
+<div class="out" id="out"></div>
+
+<hr>
+<div class="lab">ریپلای من (فارسی)</div>
+<div class="labrow"><button class="lang" id="lang" title="تغییر ورودی فارسی / انگلیسی (Ctrl+Space)">FA</button><button class="mic" id="mic" title="تایپ صوتی فارسی (صدا برای تبدیل به متن به سرویس گوگل می‌رود)">🎤</button><span class="hintkeys">Ctrl+Space = فارسی/انگلیسی · Enter = ترجمه</span></div>
+<textarea id="fa" rows="3" placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
+<div class="labrow"><span class="hintkeys" style="flex:none">حالت:</span><select id="mode"><option value="full">کل متن کپی شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" id="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
+<button class="green" id="go">ترجمه و آماده‌سازی (کپی در کلیپ‌بورد)</button>
+<div id="st"></div>
+<div id="en"></div>
+
+<div class="slots"><div class="slotlab">متن‌های ذخیره‌شده: دکمه‌ی ▶ = بدون ترجمه‌ی دوباره بگذار و بالن را باز کن · تیک زیرش = متن فارسی و ترجمه‌ی فعلی در این جا ذخیره شود</div><div class="slotrow" id="slotrow"></div></div>
+
+<script src="winutil.js"></script>
+<script src="translate.js"></script>
+</body></html>

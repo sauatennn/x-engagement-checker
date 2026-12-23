@@ -1,4 +1,4 @@
-importScripts('backup-fs.js'); // دسته‌ی پوشه‌ی پشتیبان (IndexedDB) و نوشتن فایل
+importScripts('backup-fs.js', 'winutil.js'); // دسته‌ی پوشه‌ی پشتیبان (IndexedDB) + باز کردن پنجره‌های جدا
 // X Engagement Checker — Creators: @NewsTeleC & Claude (Anthropic)
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
@@ -7,7 +7,8 @@ chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => 
 // «فقط مترجم» + «Space» + «تزریق فقط با میانبر» هر سه روشن: ثبت اسکریپت برداشته می‌شود و فقط با میانبر (Alt+T) روی همان صفحه تزریق می‌شود.
 const XEC_CS_ID = 'xec-main';
 const XEC_MATCHES = ['https://x.com/*', 'https://twitter.com/*'];
-const onDemandNow = s => !!(s && s.translatorOnly && s.spaceTrigger && s.onDemandInject);
+// اسکریپت صفحه ثبت نمی‌شود وقتی «حالت بیرون از صفحه» روشن است، یا هر سه تیک «فقط مترجم + Space + تزریق فقط با میانبر»
+const onDemandNow = s => !!(s && (s.offPage || (s.translatorOnly && s.spaceTrigger && s.onDemandInject)));
 let csQueue = Promise.resolve();
 function syncContentScripts() {
   csQueue = csQueue.then(async () => {
@@ -124,13 +125,28 @@ chrome.runtime.onStartup.addListener(() => { scheduleBackup(); });
 chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch[BACKUP_KEY]) { const o = ch[BACKUP_KEY].oldValue || {}, n = ch[BACKUP_KEY].newValue || {}; if (o.enabled !== n.enabled) scheduleBackup(); } });
 scheduleBackup();
 
+// ---- پنجره‌ی جدای ترجمه (حالت بیرون از صفحه) ----
+async function openTranslateWindow(text) {
+  if (text) await chrome.storage.local.set({ xec_win_text: { text: String(text).slice(0, 4000), ts: Date.now() } });
+  return xecOpenWin('T', 'translate.html', { width: 470, height: 780, left: 80, top: 60 });
+}
+// منوی راست‌کلیک روی متن انتخاب‌شده: متن را خودِ مرورگر می‌دهد و هیچ اسکریپتی روی صفحه‌ی X اجرا نمی‌شود
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'xec-translate', title: 'ترجمه/خلاصه با Gemini (پنجره‌ی جدا)', contexts: ['selection'], documentUrlPatterns: ['https://x.com/*', 'https://twitter.com/*'] }, () => void chrome.runtime.lastError);
+  });
+});
+chrome.contextMenus.onClicked.addListener(info => { if (info.menuItemId === 'xec-translate') openTranslateWindow(info.selectionText || '').catch(() => {}); });
+
 // ---- میانبر Alt+T: کادر ترجمه/خلاصه را روی تب فعال X باز می‌کند (اگر اسکریپت روی صفحه نیست، اول تزریق می‌شود) ----
 chrome.commands.onCommand.addListener(cmd => {
   if (cmd !== 'xec-assist') return;
   chrome.tabs.query({ active: true, lastFocusedWindow: true }, async tabs => {
     const tab = tabs && tabs[0];
-    if (!tab || !/^https:\/\/(x|twitter)\.com\//.test(tab.url || '')) return;
     const st = (await chrome.storage.local.get('xec_settings')).xec_settings || {};
+    if (st.offPage) { openTranslateWindow(''); return; } // بیرون از صفحه: از هر تبی، بدون هیچ تزریقی
+    if (!tab || !/^https:\/\/(x|twitter)\.com\//.test(tab.url || '')) return;
+    if (st.offPage) { openTranslateWindow(''); return; } // بیرون از صفحه: هیچ اسکریپتی تزریق نمی‌شود
     const onDemand = onDemandNow(st);
     const send = cb => chrome.tabs.sendMessage(tab.id, { type: 'xecAssistNow', onDemand }, r => { const err = chrome.runtime.lastError; cb(err ? null : r); });
     send(r => {
@@ -276,6 +292,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'whoami') { reply({ tabId: sender.tab ? sender.tab.id : null }); return; }
   if (msg.type === 'gemini') { callGemini(msg).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }
   if (msg.type === 'gemini_task') { geminiTask(msg).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }
+  if (msg.type === 'xec-open-translate') { openTranslateWindow('').then(() => reply({ ok: true }), e => reply({ ok: false, error: String((e && e.message) || e) })); return true; }
   if (msg.type === 'xec-backup-now') { runBackup().then(reply, e => reply({ ok: false, error: String((e && e.message) || e) })); return true; }
   if (msg.type === 'gemini_models') { listModels(msg.key).then(reply, e => reply({ error: String((e && e.message) || e) })); return true; }
 });
