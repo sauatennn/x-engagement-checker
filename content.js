@@ -465,8 +465,9 @@
         button{border:0;border-radius:6px;background:#7a6400;color:#fff;cursor:pointer;font-size:12px;padding:2px 8px}
         .body{padding:8px 14px 12px;direction:ltr;text-align:left;font-size:calc(22px + var(--fd,0px));line-height:1.55;font-weight:700;white-space:pre-wrap;word-break:break-word}
         .ctx{display:block;font-size:.6em;font-weight:400;color:#cbb978;margin-bottom:1px}
-        .w.done{opacity:.35;text-decoration:line-through}
-        .w.next{text-decoration:underline;text-decoration-color:#ffd866;text-underline-offset:5px}
+        .c.done{opacity:.3}
+        .c.next{text-decoration:underline;text-decoration-color:#ffd866;text-decoration-thickness:3px;text-underline-offset:5px}
+        .c.bad{background:#b91c1c;border-radius:3px;opacity:1}
         .hd .fin{color:#7ee787}
       </style>
       <div class="t"><div class="hd" title="بکش و هر جا خواستی بگذار؛ دابل‌کلیک: برگشت به جای خودکار"><span class="lbl"></span><button class="fm" title="کوچک‌تر">A−</button><button class="fp" title="بزرگ‌تر">A+</button><button class="cp">کپی</button><button class="x" title="بستن">×</button></div><div class="body"></div></div>`;
@@ -475,46 +476,106 @@
     const lblEl = $t('.lbl'); lblEl.textContent = lblText;
     if (mode === 'omit' && head) { const cx = document.createElement('span'); cx.className = 'ctx'; cx.textContent = '… ' + head.trim().split(/\s+/).slice(-6).join(' '); body.append(cx); }
     const words = String(tx).trim().split(/\s+/).filter(Boolean), spans = [];
-    words.forEach((w0, i) => { const sp = document.createElement('span'); sp.className = 'w'; sp.textContent = w0; spans.push(sp); body.append(sp); if (i < words.length - 1) body.append(document.createTextNode(' ')); });
-    // پیشرفت تایپ: کلماتی که داخل کادر ریپلای تایپ شده‌اند کم‌رنگ و خط‌خورده می‌شوند، کلمه‌ی بعدی خط‌دار است و آخرش ✓ می‌خورد
+    words.forEach((w0, i) => { const sp = document.createElement('span'); sp.className = 'w'; Array.from(w0).forEach(ch => { const c = document.createElement('span'); c.className = 'c'; c.textContent = ch; sp.append(c); }); spans.push(sp); body.append(sp); if (i < words.length - 1) body.append(document.createTextNode(' ')); });
+    // پیشرفت تایپ حرف‌به‌حرف: حرف‌های تایپ‌شده کم‌رنگ می‌شوند، حرف بعدی خط‌دار است و اشتباه قرمز می‌شود.
+    // منبع: کادر ریپلای (تیک «شمارش کلمات») یا فقط کلیدهای کیبورد (تیک «کیبورد»).
     if (mode !== 'full') {
-      const nz = s2 => String(s2 || '').toLowerCase().replace(/\s+/g, ' ').trim();
-      const pre = nz(head), expected = (pre ? pre + ' ' : '') + nz(tx), ends = [];
-      { let pos = pre ? pre.length + 1 : 0; words.forEach(w0 => { pos += nz(w0).length; ends.push(pos); pos += 1; }); }
+      // هر حرف به شکل قابل‌تایپ: حروف کوچک، کوتیشن و خط تیره‌ی ساده؛ ایموجی‌ها لازم نیست تایپ شوند
+      const simple = c => c.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').toLowerCase();
+      const nz = s2 => simple(String(s2 || '')).replace(/\s+/g, ' ').trim();
+      const chars = Array.from(body.querySelectorAll('.c'));
+      let exp = ''; const ends = []; // ends[i] = تعداد کلیدهایی که باید زده شود تا حرف i تمام شود
+      words.forEach((w0, i) => {
+        if (i && exp && !exp.endsWith(' ')) exp += ' ';
+        Array.from(w0).forEach(ch => { exp += simple(ch); ends.push(exp.length); });
+      });
+      exp = exp.trimEnd();
+      const paint = (k, wrong) => {
+        let done = 0; while (done < ends.length && ends[done] <= k) done++;
+        chars.forEach((c, i) => {
+          c.classList.toggle('done', i < done);
+          c.classList.toggle('next', i === done && !wrong);
+          c.classList.toggle('bad', i === done && wrong);
+        });
+        const fin = exp.length > 0 && k >= exp.length && !wrong;
+        lblEl.textContent = fin ? '✓ تمام شد؛ حالا ارسال کن' : lblText;
+        lblEl.classList.toggle('fin', fin);
+      };
+      const commonLen = (a, b) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; return k; };
+      // ---- حالت کادر ریپلای ----
+      const pre = nz(head), prefix = pre ? pre + ' ' : '';
       const update = () => {
         const eds = composerEds();
         if (!eds.length) return;
-        const prefixLen = t2 => { let k2 = 0; const m2 = Math.min(t2.length, expected.length); while (k2 < m2 && t2[k2] === expected[k2]) k2++; return k2; };
         const act = document.activeElement;
-        let ed = eds.find(e => e === act || e.contains(act)); // کادری که الان داخلش تایپ می‌کنی (پنجره‌ی بازشو یا کادر داخل صفحه)
-        if (!ed) { // وگرنه کادری که متنش بیشتر به متن مورد انتظار می‌خورد؛ در نبود تفاوت، کادر پنجره‌ی بازشو
+        let ed = eds.find(e => e === act || e.contains(act));
+        if (!ed) {
           let best = -1;
-          eds.forEach(e => { const kk = prefixLen(nz(e.innerText)); if (kk > best) { best = kk; ed = e; } });
+          eds.forEach(e => { const kk = commonLen(nz(e.innerText), prefix + exp); if (kk > best) { best = kk; ed = e; } });
           if (best <= 0) ed = eds.find(e => e.closest('[role="dialog"]')) || eds[0];
         }
-        const k = prefixLen(nz(ed.innerText));
-        let done = 0; ends.forEach(en0 => { if (k >= en0) done++; });
-        spans.forEach((sp, i) => { sp.classList.toggle('done', i < done); sp.classList.toggle('next', i === done); });
-        lblEl.textContent = done === words.length && words.length ? '✓ تمام شد؛ حالا ارسال کن' : lblText;
-        lblEl.classList.toggle('fin', done === words.length && words.length > 0);
+        // فاصله‌ی آخر متن نگه داشته می‌شود تا زدن Space هم دیده شود
+        const typed = simple(ed.innerText || '').replace(/\n+$/, '').replace(/\s+/g, ' ').replace(/^ /, '');
+        const all = commonLen(typed, prefix + exp);
+        paint(Math.max(0, all - prefix.length), typed.length > all && all >= prefix.length);
       };
-      // فقط وقتی تیک «شمارش کلمات» روشن است به کادر ریپلای گوش می‌دهد؛ خاموش = هیچ خواندنی از کادر ریپلای انجام نمی‌شود
-      let iv = null, onInp = null;
+      // ---- حالت کیبورد: کادر ریپلای اصلاً خوانده نمی‌شود ----
+      let pos = 0, extra = 0, selAll = false; // pos = کلیدهای درست، extra = حرف‌های اشتباهِ هنوز پاک‌نشده
+      const CODE = { Space: [' ', ' '], Comma: [',', '<'], Period: ['.', '>'], Slash: ['/', '?'], Semicolon: [';', ':'], Quote: ["'", '"'], Minus: ['-', '_'], Equal: ['=', '+'], BracketLeft: ['[', '{'], BracketRight: [']', '}'], Backslash: ['\\', '|'], Backquote: ['`', '~'] };
+      const keyChar = e => {
+        if (/^[\x20-\x7E]$/.test(e.key)) return e.key.toLowerCase();
+        if (e.key.length !== 1) return '';
+        // زبان کیبورد فارسی است: از روی جای فیزیکی کلید تشخیص بده
+        if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+        if (/^Digit\d$/.test(e.code)) return e.shiftKey ? ')!@#$%^&*('[+e.code.slice(5)] : e.code.slice(5);
+        return CODE[e.code] ? CODE[e.code][e.shiftKey ? 1 : 0] : '';
+      };
+      const push = ch => {
+        if (!extra && ch === ' ' && (pos === 0 || exp[pos - 1] === ' ')) return;
+        if (!extra && exp[pos] === ch) pos++; else extra++;
+      };
+      const onKey = e => {
+        if (!host.isConnected) { stopTrack(); return; }
+        // تایپ داخل کادرهای خود اکستنشن حساب نمی‌شود
+        if (e.composedPath().some(n => n && (n.id === 'xec-flow-box' || n.id === 'xec-tip'))) return;
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && e.code === 'KeyA') { selAll = true; return; }
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          if (selAll) { pos = 0; extra = 0; }
+          else if (e.key === 'Delete') return;
+          else if (mod) { extra = 0; while (pos > 0 && exp[pos - 1] === ' ') pos--; while (pos > 0 && exp[pos - 1] !== ' ') pos--; }
+          else if (extra) extra--; else if (pos) pos--;
+        } else {
+          if (mod || e.altKey) return;
+          const ch = e.key === 'Enter' ? ' ' : keyChar(e);
+          if (!ch) { if (/^(Arrow|Home|End)/.test(e.key)) selAll = false; return; }
+          if (selAll) { pos = 0; extra = 0; }
+          push(ch);
+        }
+        selAll = false;
+        paint(pos, extra > 0);
+      };
+      // هر دو تیک خاموش = هیچ خواندنی انجام نمی‌شود
+      let iv = null, onInp = null, kbOn = false;
       const stopTrack = () => {
         if (iv) { clearInterval(iv); iv = null; }
         if (onInp) { document.removeEventListener('input', onInp, true); onInp = null; }
-        spans.forEach(sp => sp.classList.remove('done', 'next'));
+        if (kbOn) { window.removeEventListener('keydown', onKey, true); kbOn = false; }
+        chars.forEach(c => c.classList.remove('done', 'next', 'bad'));
         lblEl.textContent = lblText; lblEl.classList.remove('fin');
       };
-      const startTrack = () => {
-        if (iv) return;
-        try { update(); } catch (e) {}
-        onInp = () => { try { update(); } catch (e) {} };
-        document.addEventListener('input', onInp, true);
-        iv = setInterval(() => { if (!host.isConnected) { stopTrack(); return; } try { update(); } catch (e) {} }, 400);
+      const startTrack = kb => {
+        stopTrack();
+        if (kb) { pos = 0; extra = 0; selAll = false; kbOn = true; window.addEventListener('keydown', onKey, true); paint(0, false); }
+        else {
+          onInp = () => { try { update(); } catch (e) {} };
+          document.addEventListener('input', onInp, true);
+          onInp();
+        }
+        iv = setInterval(() => { if (!host.isConnected) { stopTrack(); return; } if (!kbOn) { try { update(); } catch (e) {} } }, 400);
       };
-      window.__xecTipTrack = on => { if (on) startTrack(); else stopTrack(); };
-      getStore('xec_settings').then(r => { if (((r.xec_settings) || {}).countWords) startTrack(); }).catch(() => {});
+      window.__xecTipTrack = (count, kb) => { if (count || kb) startTrack(!!kb); else stopTrack(); };
+      getStore('xec_settings').then(r => { const s = r.xec_settings || {}; if (s.countWords || s.kbMode) startTrack(!!s.kbMode); }).catch(() => {});
     } else window.__xecTipTrack = () => {};
     let fd = 0;
     const setFd = v => { fd = Math.min(12, Math.max(-6, v)); body.style.setProperty('--fd', fd + 'px'); };
@@ -673,7 +734,7 @@
           <textarea placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
           <div class="labrow"><span class="hintkeys" style="flex:none">حالت جایگذاری:</span><select class="mode"><option value="full">کل متن در کادر ریپلای گذاشته شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
-          <label class="opt" title="روشن: بالن کلماتی را که در کادر ریپلای تایپ می‌کنی خط می‌زند (به کادر ریپلای گوش می‌دهد). خاموش: هیچ خواندنی از کادر ریپلای انجام نمی‌شود."><input type="checkbox" class="cw"><span>شمارش کلمات</span></label>
+          <div style="display:flex;gap:18px"><label class="opt" title="روشن: بالن کلماتی را که در کادر ریپلای تایپ می‌کنی خط می‌زند (به کادر ریپلای گوش می‌دهد). خاموش: هیچ خواندنی از کادر ریپلای انجام نمی‌شود."><input type="checkbox" class="cw"><span>شمارش کلمات</span></label><label class="opt" title="روشن: بالن فقط از روی کلیدهای کیبورد حرف‌ها را خاموش می‌کند و کادر ریپلای را نمی‌خواند."><input type="checkbox" class="kb"><span>کیبورد</span></label></div>
           <div class="st"></div>
           <div class="slots"><div class="slotlab">متن‌های ذخیره‌شده: دکمه‌ی ▶ = بدون ترجمه‌ی دوباره بگذار و بالن را باز کن · تیک زیرش = متن فارسی و ترجمه‌ی فعلی در این جا ذخیره شود</div><div class="slotrow"></div></div>
         </div>
@@ -739,9 +800,11 @@
       if (prev && prev.text) ta.value = prev.text;
       if (autofocus || (prev && prev.focus)) setTimeout(() => { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {} }, 60);
       const msg = (t, color) => { st.style.color = color || '#ffb86b'; st.textContent = t; };
-      const cwCb = $q('.cw');
-      getStore('xec_settings').then(r => { cwCb.checked = !!((r.xec_settings) || {}).countWords; }).catch(() => {});
-      cwCb.addEventListener('change', () => { saveSetting({ countWords: cwCb.checked }); if (window.__xecTipTrack) window.__xecTipTrack(cwCb.checked); });
+      const cwCb = $q('.cw'), kbCb = $q('.kb');
+      getStore('xec_settings').then(r => { const s3 = r.xec_settings || {}; cwCb.checked = !!s3.countWords; kbCb.checked = !!s3.kbMode; }).catch(() => {});
+      const onTrackChange = () => { saveSetting({ countWords: cwCb.checked, kbMode: kbCb.checked }); if (window.__xecTipTrack) window.__xecTipTrack(cwCb.checked, kbCb.checked); };
+      cwCb.addEventListener('change', onTrackChange);
+      kbCb.addEventListener('change', onTrackChange);
 
       // ---- تایپ صوتی فارسی (Web Speech API مرورگر؛ نیاز به اجازه‌ی میکروفون برای x.com) ----
       let rec = null, listening = false;
