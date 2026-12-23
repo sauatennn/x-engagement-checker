@@ -364,10 +364,10 @@
   }
   const postLineCount = (art, text) => Math.max(1, Math.ceil(postCharCount(text) / CHARS_PER_LINE));
   const isShortPost = (art, text) => postLineCount(art, text) < SHORT_LINES; // ≤ ۱۱۰ کاراکتر: فقط ترجمه؛ ۱۱۱ و بیشتر: خلاصه (تویت) یا ترجمه (کامنت)
-  async function askTask(kind, text) { // خلاصه / ترجمه / تبدیل فارسی به انگلیسیِ اصلاح‌شده
+  async function askTask(kind, text, context) { // خلاصه / ترجمه / تبدیل فارسی به انگلیسیِ اصلاح‌شده
     const cfg = await getGemCfg();
     if (!cfg.key) return { error: 'کلید Gemini وارد نشده است (کشوی بالای پنل).' };
-    return new Promise(r => chrome.runtime.sendMessage({ type: 'gemini_task', key: cfg.key, model: cfg.model, kind, text, rules: cfg.rules },
+    return new Promise(r => chrome.runtime.sendMessage({ type: 'gemini_task', key: cfg.key, model: cfg.model, kind, text, context, rules: cfg.rules },
       x => { void chrome.runtime.lastError; r(x || { error: 'پاسخی از Gemini دریافت نشد.' }); }));
   }
   async function pushRaw(entry) { // نتیجه برای پنل (مثلاً «ریپلای برای این تویت گذاشته شد»)
@@ -558,7 +558,7 @@
   // پس لازم نیست زبان سیستم را عوض کنی. اگر زبان سیستم از قبل فارسی باشد (e.key فارسی است) رفتار عادی می‌ماند.
   const FA_KEYS = { KeyQ: 'ض', KeyW: 'ص', KeyE: 'ث', KeyR: 'ق', KeyT: 'ف', KeyY: 'غ', KeyU: 'ع', KeyI: 'ه', KeyO: 'خ', KeyP: 'ح', BracketLeft: 'ج', BracketRight: 'چ',
     KeyA: 'ش', KeyS: 'س', KeyD: 'ی', KeyF: 'ب', KeyG: 'ل', KeyH: 'ا', KeyJ: 'ت', KeyK: 'ن', KeyL: 'م', Semicolon: 'ک', Quote: 'گ',
-    KeyZ: 'ظ', KeyX: 'ط', KeyC: 'ز', KeyV: 'ر', KeyB: 'ذ', KeyN: 'د', KeyM: 'پ', Comma: 'و',
+    KeyZ: 'ظ', KeyX: 'ط', KeyC: 'ز', KeyV: 'ر', KeyB: 'ذ', KeyN: 'د', KeyM: 'پ', Backslash: 'پ', Comma: 'و',
     Digit1: '۱', Digit2: '۲', Digit3: '۳', Digit4: '۴', Digit5: '۵', Digit6: '۶', Digit7: '۷', Digit8: '۸', Digit9: '۹', Digit0: '۰' };
   const FA_SHIFT = { KeyC: 'ژ', KeyM: 'ئ', KeyH: 'آ', Slash: '؟', Space: '\u200c' }; // Shift+C ژ ، Shift+M ئ ، Shift+H آ ، Shift+/ ؟ ، Shift+Space نیم‌فاصله
   function faChar(e) {
@@ -869,8 +869,8 @@
         working = true;
         const txt = ta.value.trim();
         if (!txt) { working = false; msg('اول ریپلایت را بنویس.'); return; }
-        msg('در حال ترجمه و اصلاح...', '#aab8c2');
-        const res = await askTask('polish', txt);
+        msg(summary ? 'در حال ترجمه با توجه به متن تویت...' : 'متن تویت در دسترس نیست؛ ترجمه بدون آن انجام می‌شود...', '#aab8c2');
+        const res = await askTask('polish', txt, summary || '');
         if (res.error || !res.en) { working = false; msg('خطا: ' + (res.error || 'پاسخ خالی بود'), '#ff8a8a'); return; }
         await present(txt, res.en, false);
       };

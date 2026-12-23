@@ -37,16 +37,16 @@
     try { await navigator.clipboard.writeText(t); return true; }
     catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; }
   }
-  async function askTask(kind, text) {
+  async function askTask(kind, text, context) {
     const g = await new Promise(r => chrome.storage.local.get('xec_gemini', x => r(x.xec_gemini || {})));
     if (!g.key) return { error: 'کلید Gemini وارد نشده است (کشوی Gemini در پنل کناری).' };
-    return new Promise(r => chrome.runtime.sendMessage({ type: 'gemini_task', key: g.key, model: g.model, kind, text, rules: g.rules }, x => { void chrome.runtime.lastError; r(x || { error: 'پاسخی از Gemini دریافت نشد.' }); }));
+    return new Promise(r => chrome.runtime.sendMessage({ type: 'gemini_task', key: g.key, model: g.model, kind, text, context, rules: g.rules }, x => { void chrome.runtime.lastError; r(x || { error: 'پاسخی از Gemini دریافت نشد.' }); }));
   }
 
   // ---------- کیبورد فارسیِ همیشه فعال (بر اساس جای کلید) ----------
   const FA_KEYS = { KeyQ: 'ض', KeyW: 'ص', KeyE: 'ث', KeyR: 'ق', KeyT: 'ف', KeyY: 'غ', KeyU: 'ع', KeyI: 'ه', KeyO: 'خ', KeyP: 'ح', BracketLeft: 'ج', BracketRight: 'چ',
     KeyA: 'ش', KeyS: 'س', KeyD: 'ی', KeyF: 'ب', KeyG: 'ل', KeyH: 'ا', KeyJ: 'ت', KeyK: 'ن', KeyL: 'م', Semicolon: 'ک', Quote: 'گ',
-    KeyZ: 'ظ', KeyX: 'ط', KeyC: 'ز', KeyV: 'ر', KeyB: 'ذ', KeyN: 'د', KeyM: 'پ', Comma: 'و',
+    KeyZ: 'ظ', KeyX: 'ط', KeyC: 'ز', KeyV: 'ر', KeyB: 'ذ', KeyN: 'د', KeyM: 'پ', Backslash: 'پ', Comma: 'و',
     Digit1: '۱', Digit2: '۲', Digit3: '۳', Digit4: '۴', Digit5: '۵', Digit6: '۶', Digit7: '۷', Digit8: '۸', Digit9: '۹', Digit0: '۰' };
   const FA_SHIFT = { KeyC: 'ژ', KeyM: 'ئ', KeyH: 'آ', Slash: '؟', Space: '\u200c' };
   function faChar(e) {
@@ -181,8 +181,8 @@
   $('go').onclick = async () => {
     const txt = fa.value.trim();
     if (!txt) { msg('اول ریپلایت را بنویس.'); return; }
-    msg('در حال ترجمه و اصلاح...', '#aab8c2');
-    const res = await askTask('polish', txt);
+    msg($('src').value.trim() ? 'در حال ترجمه با توجه به متن تویت...' : 'متن تویت خالی است؛ ترجمه بدون آن انجام می‌شود...', '#aab8c2');
+    const res = await askTask('polish', txt, $('src').value.trim());
     if (res.error || !res.en) { msg('خطا: ' + (res.error || 'پاسخ خالی بود'), '#ff8a8a'); return; }
     await present(txt, res.en, false);
   };

@@ -599,6 +599,14 @@ function renderSessions() {
   if (!order.length) { box.innerHTML = '<div class="none">نشستی وجود ندارد. با دکمه «+ نشست» یکی بساز.</div>'; }
   else { const nn = box.querySelector('.none'); if (nn) nn.remove(); }
   order.forEach(renderCard);
+  // شماره (قدیمی‌ترین = ۱) و رنگ چرخشی تا دو نشست کنار هم هم‌رنگ نباشند
+  order.forEach((sid, i) => {
+    const c = cards[sid], n = order.length - i;
+    let badge = c.querySelector(':scope > .snum');
+    if (!badge) { badge = document.createElement('div'); badge.className = 'snum'; c.prepend(badge); }
+    badge.textContent = 'نشست ' + n.toLocaleString('fa-IR');
+    c.dataset.color = (n - 1) % 6;
+  });
   renderScanAll();
   $('addSession').disabled = false;
   $('addSession').textContent = `+ نشست (${order.length})`;
