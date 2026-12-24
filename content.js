@@ -70,8 +70,13 @@
       // تبلیغ (Ad / Promoted) در بالای پست
       const ad = /(^|\n)\s*(Ad|Promoted|Sponsored|تبلیغ|تبلیغات)\s*(\n|$)/i.test(full.slice(0, 700));
       // تصویر، ویدیو، GIF، کارت‌های تصویری و ویدیوی Load video
-      const img = !!a.querySelector('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], video, [data-testid^="card.layout"], [data-testid="card.wrapper"], img[src*="twimg.com/media"], img[src*="video_thumb"], img[src*="card_img"]')
-        || /Load video/i.test(full);
+      // عکس، ویدیو و GIF دیگر اسپم نیستند؛ فقط نشانه‌های تبلیغ:
+      const te = a.querySelector('[data-testid="tweetText"]');
+      const body = te ? te.innerText || te.textContent || '' : '';
+      const word = body.match(/\b(dm me|air ?drop|claim|give ?away|promo|telegram|whats ?app)\b|t\.me\/|wa\.me\//i);
+      // لینک بیرونی در متن (ایکس همه را t.co می‌کند) یا کارت لینک؛ منشن و هشتگ لینک نسبی‌اند
+      const link = !!(te && te.querySelector('a[href*="//t.co/"]')) || !!a.querySelector('[data-testid="card.wrapper"], [data-testid^="card.layout"]');
+      const why = ad ? '' : link ? 'لینک' : word ? word[0] : '';
       if (!picked) {
         for (const l of a.querySelectorAll('a[href^="/"]')) {
           const mm = (l.getAttribute('href') || '').match(/^\/([A-Za-z0-9_]{1,15})$/);
@@ -83,8 +88,8 @@
       const tlink = tm && tm.closest('a');
       const cm = tlink && (tlink.getAttribute('href') || '').match(/\/status\/(\d+)/);
       const cid = cm ? cm[1] : '';
-      if (picked && onStatus) found.push({ name: picked, img, ad, ts, cid });
-      if (idx < 12) samples.push({ i: idx, hasBox: !!box, boxText, hrefs: hrefs.slice(0, 4), picked, via, img, ad });
+      if (picked && onStatus) found.push({ name: picked, why, ad, ts, cid });
+      if (idx < 12) samples.push({ i: idx, hasBox: !!box, boxText, hrefs: hrefs.slice(0, 4), picked, via, why, ad });
     });
 
     const dbg = { url: location.href, onStatus, scanning, articles: arts.length, time: new Date().toISOString(), samples };
@@ -130,9 +135,9 @@
           if (!org) { // اسکن پوشه ارگانیک هرگز کاربر جدید ثبت نمی‌کند؛ فقط نشست‌های غیرارگانیک «دیده‌شده‌ها» را می‌سازند
             let cur = seen[k];
             if (typeof cur === 'string') { cur = seen[k] = { name: cur, round: 1, img: false }; chS = true; }
-            if (!cur) { seen[k] = { name: it.name, round, img: !!it.img, ad: !!it.ad }; chS = true; }
+            if (!cur) { seen[k] = { name: it.name, round, ad: !!it.ad, why: it.why || '' }; chS = true; }
             else {
-              if (it.img && !cur.img) { cur.img = true; chS = true; }
+              if (it.why && !cur.why) { cur.why = it.why; chS = true; }
               if (it.ad && !cur.ad) { cur.ad = true; chS = true; }
             }
           }
@@ -1204,11 +1209,14 @@
     return { n: mine.length, ts: today.length ? Math.min.apply(null, today) : 0 };
   }
   async function captureFirstTweet(f) {
+    const old = ((await getStore('xec_s_first')).xec_s_first || {})[f.user.toLowerCase()];
+    if (old && old.ts) return; // ساعتی که یک بار خوانده شد برای همیشه ثابت می‌ماند
     await waitFor(() => document.querySelector('article[data-testid="tweet"]'), 25000);
     await sleep(1200);
     let r = readFirstTweetToday(f.user);
     if (r.n < 4) { await sleep(1800); r = readFirstTweetToday(f.user); } // اگر هنوز ۴ پست بارگذاری نشده، کمی بیشتر صبر
     const map = (await getStore('xec_s_first')).xec_s_first || {};
+    if (map[f.user.toLowerCase()] && map[f.user.toLowerCase()].ts) return;
     map[f.user.toLowerCase()] = { ts: r.ts, at: Date.now() };         // ts=0: امروز توییتی نزده؛ بار بعد دوباره بررسی می‌شود
     await setStore({ xec_s_first: map });
     await log(`first tweet today @${f.user}: ${r.ts ? new Date(r.ts).toLocaleTimeString() : '(امروز توییت نزده)'} (از ${r.n} پست اخیر)`);
@@ -1229,6 +1237,7 @@
   async function flowProfile(f) {
     const statsP = ensureStats(f).catch(() => {}); // تا ۱۰ ثانیه در پس‌زمینه؛ هر عددی که بارگذاری شد ثبت می‌شود
     const firstP = f.folder === 's' ? captureFirstTweet(f).catch(() => {}) : Promise.resolve(); // پوشه S: ساعت اولین توییتِ امروز
+    if (f.folder === 's') captureAvatar(f.user, 10000, true, false).catch(() => {});
     if (f.checkFollow) { // پوشه S: قبل از هر کامنت چک می‌شود کاربر مرا دنبال می‌کند یا نه
       showBox({ title: 'در حال کار...', fa: `بررسی اینکه @${f.user} شما را دنبال می‌کند یا نه` });
       const fol = await followsMe();

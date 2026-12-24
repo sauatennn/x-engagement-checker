@@ -102,7 +102,10 @@
   const auto = () => run(isShort($('src').value) ? 'translate' : 'summary'); // کمتر از ۳ خط (۱۱۰ کاراکتر): فقط ترجمه
   $('doTr').onclick = () => run('translate');
   $('doSum').onclick = () => run('summary');
-  $('clr').onclick = () => { $('src').value = ''; $('out').textContent = ''; $('outLab').textContent = ''; $('src').focus(); };
+  $('clr').onclick = () => { $('src').value = ''; $('out').textContent = ''; $('outLab').textContent = '';
+    // ریپلای من و ترجمه‌ی آن هم پاک شود تا برای کار بعدی آماده باشد (۱۰ جای ذخیره دست‌نخورده می‌مانند)
+    if (listening && rec) { rec.onresult = null; rec.abort(); }
+    fa.value = ''; $('en').textContent = ''; msg(''); lastTr = null; $('src').focus(); };
   $('paste').onclick = async () => {
     try { const t = await navigator.clipboard.readText(); if (t) { $('src').value = t; auto(); } else msg('کلیپ‌بورد خالی است.'); }
     catch (e) { msg('اجازه‌ی خواندن کلیپ‌بورد داده نشد؛ متن را با Ctrl+V داخل کادر بگذار.'); $('src').focus(); }

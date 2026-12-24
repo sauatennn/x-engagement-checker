@@ -397,38 +397,6 @@
       </div>
     </div></details>
 
-    <details class="fold" id="foldRep"><summary><span>گزارش هفتگی</span></summary><div class="foldbody">
-      <div class="box">
-        <div class="rep" id="repBody"></div>
-        <div class="row"><button id="repCopy" class="gray">کپی گزارش</button></div>
-      </div>
-    </div></details>
-
-    <details class="fold" id="foldMaint"><summary><span>نگه‌داری لیست، آرشیو و پشتیبان‌گیری</span></summary><div class="foldbody">
-      <div class="box">
-        <h3>آرشیو خودکار کاربران ساکت <span class="n" id="arcCount"></span></h3>
-        <label class="chk"><input type="checkbox" id="arcAuto"> هر روز، کاربرانی که مدتی نه کامنتی از آن‌ها بوده و نه تعاملی از من به آن‌ها، به آرشیو بروند (سوابقشان نگه داشته می‌شود و هر وقت خواستی برمی‌گردند).</label>
-        <div class="row" style="align-items:center;gap:6px;flex-wrap:wrap">ساکت = بیش از <input type="number" id="arcDays" min="14" max="365" style="width:72px"> روز بدون تعامل دوطرفه <button id="arcNow" class="gray">آرشیو ساکت‌ها (الان)</button></div>
-        <div class="hint" id="arcHint"></div>
-        <div id="arcList"></div>
-      </div>
-      <div class="box">
-        <h3>پشتیبان‌گیری</h3>
-        <label class="chk"><input type="checkbox" id="bkEnabled"> هر روز ساعت ۱۰ صبح خودکار پشتیبان گرفته شود (اگر مرورگر آن ساعت بسته بود، بعد از باز شدن همان روز).</label>
-        <div class="hint" style="margin-top:6px">محل ذخیره (هر پوشه یا درایو که خودت مشخص کنی)</div>
-        <div class="row"><input type="text" id="bkDirName" readonly placeholder="هنوز پوشه‌ای انتخاب نشده" style="direction:ltr;text-align:left"><button id="bkPick" class="gray fixed">انتخاب پوشه</button><button id="bkClear" class="gray fixed">پاک کردن</button></div>
-        <div class="row"><button id="bkGrant" class="orange" hidden>تایید دسترسی به پوشه (یک کلیک)</button></div>
-        <div class="hint" id="bkDirHint"></div>
-        <div class="hint">بعد از انتخاب پوشه، پشتیبان روزانه خودکار و بی‌صدا مستقیم داخل همان پوشه نوشته می‌شود (بدون دانلود و بدون هیچ اعلانی). کروم مسیر کامل را به اکستنشن نمی‌دهد و فقط نام پوشه دیده می‌شود. خودِ ریشه‌ی درایو (مثل D:\) و پوشه‌های اصلی Documents و Downloads قابل انتخاب نیستند؛ یک زیرپوشه بساز (مثل D:\XEC-Backup).</div>
-        <label class="chk"><input type="checkbox" id="bkFallback"> اگر کروم دسترسی به پوشه‌ی انتخابی را نداد (مثلاً بعد از باز شدن دوباره‌ی مرورگر)، پشتیبان بی‌صدا داخل Downloads / پوشه‌ی زیر ذخیره شود.</label>
-        <input type="text" id="bkFolder" placeholder="XEC-Backup" style="direction:ltr;text-align:left" title="پوشه‌ی جایگزین داخل Downloads">
-        <div class="hint">کلید Gemini در فایل پشتیبان نمی‌رود.</div>
-        <div class="row"><button id="bkNow" class="green">پشتیبان‌گیری الان</button><button id="bkImport" class="gray">بازگردانی از فایل</button></div>
-        <input type="file" id="bkFile" accept=".json,application/json" hidden>
-        <div class="hint" id="bkStatus"></div>
-      </div>
-    </div></details>
-
     <div class="box">
       <h3>لیست ارگانیک <span class="n" id="orgCount"></span></h3>
       <div class="hint" id="gemWarn" style="color:#ff8a8a;font-size:12px"></div>
@@ -508,6 +476,38 @@
       <h3>گزارش کامنت‌های ساخته‌نشده</h3>
       <div id="autoReport"></div>
     </div>
+
+    <details class="fold" id="foldRep"><summary><span>گزارش هفتگی</span></summary><div class="foldbody">
+      <div class="box">
+        <div class="rep" id="repBody"></div>
+        <div class="row"><button id="repCopy" class="gray">کپی گزارش</button></div>
+      </div>
+    </div></details>
+
+    <details class="fold" id="foldMaint"><summary><span>نگه‌داری لیست، آرشیو و پشتیبان‌گیری</span></summary><div class="foldbody">
+      <div class="box">
+        <h3>آرشیو خودکار کاربران ساکت <span class="n" id="arcCount"></span></h3>
+        <label class="chk"><input type="checkbox" id="arcAuto"> هر روز، کاربرانی که مدتی نه کامنتی از آن‌ها بوده و نه تعاملی از من به آن‌ها، به آرشیو بروند (سوابقشان نگه داشته می‌شود و هر وقت خواستی برمی‌گردند).</label>
+        <div class="row" style="align-items:center;gap:6px;flex-wrap:wrap">ساکت = بیش از <input type="number" id="arcDays" min="14" max="365" style="width:72px"> روز بدون تعامل دوطرفه <button id="arcNow" class="gray">آرشیو ساکت‌ها (الان)</button></div>
+        <div class="hint" id="arcHint"></div>
+        <div id="arcList"></div>
+      </div>
+      <div class="box">
+        <h3>پشتیبان‌گیری</h3>
+        <label class="chk"><input type="checkbox" id="bkEnabled"> هر روز ساعت ۱۰ صبح خودکار پشتیبان گرفته شود (اگر مرورگر آن ساعت بسته بود، بعد از باز شدن همان روز).</label>
+        <div class="hint" style="margin-top:6px">محل ذخیره (هر پوشه یا درایو که خودت مشخص کنی)</div>
+        <div class="row"><input type="text" id="bkDirName" readonly placeholder="هنوز پوشه‌ای انتخاب نشده" style="direction:ltr;text-align:left"><button id="bkPick" class="gray fixed">انتخاب پوشه</button><button id="bkClear" class="gray fixed">پاک کردن</button></div>
+        <div class="row"><button id="bkGrant" class="orange" hidden>تایید دسترسی به پوشه (یک کلیک)</button></div>
+        <div class="hint" id="bkDirHint"></div>
+        <div class="hint">بعد از انتخاب پوشه، پشتیبان روزانه خودکار و بی‌صدا مستقیم داخل همان پوشه نوشته می‌شود (بدون دانلود و بدون هیچ اعلانی). کروم مسیر کامل را به اکستنشن نمی‌دهد و فقط نام پوشه دیده می‌شود. خودِ ریشه‌ی درایو (مثل D:\) و پوشه‌های اصلی Documents و Downloads قابل انتخاب نیستند؛ یک زیرپوشه بساز (مثل D:\XEC-Backup).</div>
+        <label class="chk"><input type="checkbox" id="bkFallback"> اگر کروم دسترسی به پوشه‌ی انتخابی را نداد (مثلاً بعد از باز شدن دوباره‌ی مرورگر)، پشتیبان بی‌صدا داخل Downloads / پوشه‌ی زیر ذخیره شود.</label>
+        <input type="text" id="bkFolder" placeholder="XEC-Backup" style="direction:ltr;text-align:left" title="پوشه‌ی جایگزین داخل Downloads">
+        <div class="hint">کلید Gemini در فایل پشتیبان نمی‌رود.</div>
+        <div class="row"><button id="bkNow" class="green">پشتیبان‌گیری الان</button><button id="bkImport" class="gray">بازگردانی از فایل</button></div>
+        <input type="file" id="bkFile" accept=".json,application/json" hidden>
+        <div class="hint" id="bkStatus"></div>
+      </div>
+    </div></details>
 
     <div class="box">
       <h3>عیب‌یابی ساخت ریپلای</h3>

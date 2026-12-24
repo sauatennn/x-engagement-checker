@@ -245,11 +245,11 @@ function entry(sid, k) {
   const v = seen[k];
   const name = typeof v === 'string' ? v : v.name;
   const scanRound = typeof v === 'string' ? 1 : (v.round || 1);
-  const img = typeof v === 'string' ? false : !!v.img;
+  const why = typeof v === 'string' || v.ok ? '' : (v.why || ''); // ok = خودم به کاربران واقعی برگرداندم
   const ad = typeof v === 'string' ? false : !!v.ad;
-  if (ad) return { name, status: 'spam', round: scanRound, img, ad };
-  if (meta.links[k]) return { name, status: 'engaged', round: meta.links[k].round || 1, img, ad };
-  return { name, status: img ? 'spam' : 'organic', round: scanRound, img, ad };
+  if (ad && !v.ok) return { name, status: 'spam', round: scanRound, why: 'تبلیغ', ad };
+  if (meta.links[k]) return { name, status: 'engaged', round: meta.links[k].round || 1, ad };
+  return { name, status: why ? 'spam' : 'organic', round: scanRound, why, ad };
 }
 
 // ---------- DOM helpers ----------
@@ -307,7 +307,7 @@ const TEMPLATE = `
     <div class="box"><h3>لینک‌های تکراری <span class="n nDups"></span></h3><div class="list dups"></div></div>
     <div class="box"><h3>تعامل کرده (در لیست + کامنت داده) <span class="n nMatched"></span></h3><div class="list matched"></div></div>
     <div class="box"><h3>ارگانیک‌ها (بدون رسانه، در لیست نیست) <span class="n nOrganic"></span></h3><div class="list organic"></div></div>
-    <div class="box"><h3>اسپم (تصویر/ویدیو/GIF/تبلیغ، در لیست نیست) <span class="n nSpam"></span></h3><div class="list spam"></div></div>
+    <div class="box"><h3>تبلیغاتی (لینک/کلمه تبلیغ، در لیست نیست) <span class="n nSpam"></span></h3><div class="list spam"></div></div>
     <div class="box">
       <h3>در لیست هستند ولی تعامل نکرده‌اند <span class="n nIdle"></span></h3>
       <div class="row" style="margin-top:0"><button class="expIdle gray">خروجی TXT</button></div>
@@ -469,7 +469,7 @@ function clickList(sid, el, keys, kind) {
       a.href = 'https://x.com/' + e.name; a.target = '_blank'; a.rel = 'noopener';
       const n = document.createElement('span'); n.textContent = '@' + e.name;
       const t = document.createElement('span'); t.className = 'tag'; t.style.color = 'inherit'; t.style.opacity = '.6';
-      t.textContent = (e.ad ? 'تبلیغ • ' : '') + 'دور ' + e.round;
+      t.textContent = (kind === 'spam' && e.why ? e.why + ' • ' : '') + 'دور ' + e.round;
       a.append(n, t);
       a.addEventListener('click', ev => {
         ev.preventDefault();
@@ -480,6 +480,17 @@ function clickList(sid, el, keys, kind) {
         if (kind === 'organic') { orgEnsure(e.name); openUser(e.name, true); } // به لیست ارگانیک اضافه + ریپلای
         else openUser(e.name, false);
       });
+      if (kind === 'spam') { // برگرداندن به کاربران واقعی
+        const b = document.createElement('button'); b.textContent = '↩ واقعی'; b.title = 'این کاربر تبلیغاتی نیست';
+        b.addEventListener('click', ev => {
+          ev.preventDefault(); ev.stopPropagation();
+          const v = S[sid].seen[k];
+          if (typeof v !== 'object') return;
+          v.ok = true;
+          chrome.storage.local.set({ [K.seen(sid)]: S[sid].seen }, () => { renderCard(sid); });
+        });
+        a.appendChild(b);
+      }
       box.appendChild(a);
     });
   });
@@ -2204,23 +2215,15 @@ const sMine = k => { const u = sMeta.users[k]; if (!u) return 0; const from = da
 const sWhite = k => { const u = sMeta.users[k]; if (!u) return false; const t = dayStr(new Date()); return (u.clickDays || []).includes(t) || (u.whiteDays || []).includes(t); };
 const sTier = k => { const u = sMeta.users[k]; return (u.off ? 8 : 0) + (u.smart ? 0 : 4) + (3 - starLevel(u)); };
 const fmtClock = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); // ساعت سیستم، ۲۴ ساعته
-// ساعتِ اولین توییتِ «امروز» (فقط اگر امروز باشد؛ دیروز و قدیمی‌تر خالی حساب می‌شود)
-const sFirstTs = k => {
-  const f = firstMap[k]; if (!f || !f.ts) return 0;
-  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  return f.ts >= d0.getTime() ? f.ts : 0;
-};
-// گروه‌ها: ۰) اولین توییتِ امروزش از یک ساعت پیش به بعد است (اول لیست) ۱) امروز زودتر توییت زده ۲) امروز توییتی ندارد/هنوز بررسی نشده ۳) خاموش
-const sGroup = k => {
-  if (sMeta.users[k].off) return 3;
-  const ts = sFirstTs(k);
-  if (!ts) return 2;
-  return ts >= Date.now() - 36e5 ? 0 : 1;
-};
+// ساعتی که یک بار خوانده شده ثابت می‌ماند و با گذشت روز و ساعت پاک یا عوض نمی‌شود
+const sFirstTs = k => (firstMap[k] && firstMap[k].ts) || 0;
+// گروه‌ها: ۰) ساعت دارد ۲) هنوز ساعتی ثبت نشده ۳) خاموش
+const sGroup = k => sMeta.users[k].off ? 3 : sFirstTs(k) ? 0 : 2;
+const clockMin = ts => { if (!ts) return 0; const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
 function sSortedKeys() { // درون هر گروه: اسمارت و ستاره‌ها، بعد تازه‌ترین ساعت، بعد ترتیب افزودن
   const pos = {}; (sMeta.order || []).forEach((k, i) => { pos[k] = i; });
   return Object.keys(sMeta.users).sort((a, b) =>
-    sGroup(a) - sGroup(b) || sTier(a) - sTier(b) || (sFirstTs(b) - sFirstTs(a)) ||
+    sGroup(a) - sGroup(b) || sTier(a) - sTier(b) || (clockMin(sFirstTs(b)) - clockMin(sFirstTs(a))) ||
     ((pos[a] === undefined ? 1e9 : pos[a]) - (pos[b] === undefined ? 1e9 : pos[b])));
 }
 function sRemove(k) { delete sMeta.users[k]; sMeta.order = (sMeta.order || []).filter(x => x !== k); }
@@ -2317,9 +2320,9 @@ function renderS() {
       // ستون اول: ساعتِ اولین توییتِ امروز (ساعت سیستم)؛ اگر امروز توییت نزده، خالی
       const fts = sFirstTs(k);
       const dEl = document.createElement('span');
-      dEl.className = 'tm' + (fts && fts >= Date.now() - 36e5 ? ' recent' : '');
+      dEl.className = 'tm';
       dEl.textContent = fts ? fmtClock(fts) : '';
-      dEl.title = (fts ? 'اولین توییت امروز: ' + fmtClock(fts) + ' (ساعت سیستم)' : 'امروز توییتی ثبت نشده یا هنوز بررسی نشده؛ با کلیک بعدی دوباره بررسی می‌شود') + ' | ' + daysInList(u) + ' روز در لیست';
+      dEl.title = (fts ? 'ساعت ثبت‌شده (ثابت): ' + fmtClock(fts) + ' (ساعت سیستم)' : 'هنوز ساعتی ثبت نشده؛ با کلیک بعدی بررسی می‌شود') + ' | ' + daysInList(u) + ' روز در لیست';
 
       let av;
       if (avatars[k]) { av = document.createElement('img'); av.src = avatars[k]; av.alt = ''; } else { av = document.createElement('span'); }
