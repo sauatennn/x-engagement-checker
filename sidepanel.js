@@ -135,8 +135,7 @@ function openUser(name, quote) {
   const url = 'https://x.com/' + name;
   const wantQuote = !!(quote && gem.auto && gem.key);
   const k = name.toLowerCase();
-  // ساخت ریپلای در دسترس نیست: خودم دستی تعامل می‌کنم، همان لحظه شمرده می‌شود
-  if (quote && !wantQuote && orgMeta.users[k]) countClick(k);
+  // ساخت خودکار خاموش: کلیک روی کاربر شمرده نمی‌شود؛ شمارش بعد از زدن دکمه/حباب ریپلای است
   chrome.tabs.create({ url, active: true }, tab => {
     if (tab) {
       // همیشه فلو ساخته می‌شود تا اواتار (یک بار) ذخیره شود؛ ریپلای فقط اگر quote=true باشد
@@ -161,13 +160,14 @@ function periodEnd() {
   }
   return nextMonthStart(ps); // بعد از آن: اول هر ماه میلادی
 }
+const last30 = () => startOfDay(Date.now() - 29 * 864e5); // شمارش: ۳۰ روز اخیر (اول ماه صفر نمی‌شود)
 function periodMine(k) {
   const u = orgMeta.users[k]; if (!u) return 0;
-  const from = dayStr(new Date(orgMeta.periodStart || 0));
+  const from = dayStr(new Date(last30()));
   return (u.clickDays || []).filter(d => d >= from).length;
 }
 function periodTheir(k) {
-  const from = startOfDay(orgMeta.periodStart || 0);
+  const from = last30();
   return Object.values(orgIn[k] || {}).filter(ts => ts >= from).length;
 }
 function ensurePeriod() {
@@ -210,13 +210,35 @@ const starLevel = u => starsOf(u).filter(Boolean).length;
 const isOff = k => !!(orgMeta.users[k] && orgMeta.users[k].off);
 // کاربران خاموش همیشه آخر لیست‌اند
 const tierOf = k => { const u = orgMeta.users[k]; return (u.off ? 8 : 0) + (u.smart ? 0 : 4) + (3 - starLevel(u)); };
-function sortedOrgKeys() { // درون هر دسته، ترتیب ثابت (که هر ۱۰ روز بر اساس تعامل او با من به‌روز می‌شود)
-  const rank = {};
-  (orgMeta.order || []).forEach((k, i) => { rank[k] = i; });
-  return Object.keys(orgMeta.users).sort((a, b) =>
-    tierOf(a) - tierOf(b) ||
-    ((rank[a] === undefined ? 1e9 : rank[a]) - (rank[b] === undefined ? 1e9 : rank[b])) ||
-    orgMeta.users[a].name.toLowerCase().localeCompare(orgMeta.users[b].name.toLowerCase()));
+// فالو بودن: تازه‌ترین نتیجه‌ی دیده‌شده در X، وگرنه نتیجه‌ی بررسی پوشه S. null = هنوز دیده نشده
+let folMap = {};
+function followsOf(k) {
+  if (folMap[k]) return folMap[k].f;
+  const u = sMeta && sMeta.users[k];
+  return u && typeof u.follows === 'boolean' ? u.follows : null;
+}
+// ترتیب خودکار: ۱) تیک S و ستاره (هرگز جابه‌جا نمی‌شوند)  ۲) فعال‌ها  ۳) تعداد «او» در ۳۰ روز
+// ۴) روزهای بیشتر  ۵) سابقه‌ی بیشتر. کامنت دادن من ترتیب را عوض نمی‌کند (رنگ سفید نشانه‌ی آن است). خاموش‌ها آخر
+function sortedOrgKeys() {
+  const info = {}, now = Date.now(), from = last30();
+  Object.keys(orgMeta.users).forEach(k => {
+    const u = orgMeta.users[k], all = Object.values(orgIn[k] || {});
+    const recent = all.filter(ts => ts >= from);
+    const last = Math.max(0, ...all);
+    info[k] = {
+      their: recent.length,
+      days: new Set(recent.map(ts => dayStr(new Date(ts)))).size,
+      low: recent.length < 3 && !u.smart && !starLevel(u) ? 1 : 0,
+      idle: now - (last || u.added || now) > 5 * 864e5 ? 1 : 0, // همان معیار عدد قرمز
+      added: u.added || now
+    };
+  });
+  return Object.keys(info).sort((a, b) => {
+    const x = info[a], y = info[b];
+    return isOff(a) - isOff(b) || tierOf(a) - tierOf(b) || x.idle - y.idle || x.low - y.low ||
+      y.their - x.their || y.days - x.days || x.added - y.added ||
+      orgMeta.users[a].name.toLowerCase().localeCompare(orgMeta.users[b].name.toLowerCase());
+  });
 }
 
 // هر یوزر «ارگانیک» که در نشست‌های پوشه غیرارگانیک دیده شود، خودکار به لیست پوشه ارگانیک اضافه می‌شود
@@ -657,7 +679,6 @@ function renderOrg() {
     if (!shownKeys.length) { el.innerHTML = '<div class="empty">' + (filtering ? 'کاربری با این جستجو یا فیلتر پیدا نشد' : 'موردی نیست') + '</div>'; return; }
     shownKeys.forEach(k => {
       const u = orgMeta.users[k];
-      const their = theirCount(k, wid);
       const row = document.createElement('div'); row.className = 'orow' + (u.off ? ' off' : '');
 
       const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'حذف از لیست';
@@ -671,8 +692,9 @@ function renderOrg() {
       });
 
       const lamp = document.createElement('span');
-      lamp.className = 'lamp ' + (their === 0 ? 'l0' : their < 3 ? 'l1' : 'l2');
-      lamp.title = 'تعامل او با من در این هفته: ' + their;
+      const fol = followsOf(k);
+      lamp.className = 'lamp ' + (fol === true ? 'l2' : fol === false ? 'l0' : 'lu');
+      lamp.title = fol === true ? 'مرا فالو دارد' : fol === false ? 'مرا فالو ندارد' : 'هنوز بررسی نشده؛ پروفایلش را باز کن';
 
       const lblS = document.createElement('label'); lblS.title = 'اسمارت';
       const cbS = document.createElement('input'); cbS.type = 'checkbox'; cbS.checked = !!u.smart;
@@ -706,7 +728,7 @@ function renderOrg() {
 
       const cnt = document.createElement('span'); cnt.className = 'cnt';
       cnt.textContent = `من ${periodMine(k)} | او ${periodTheir(k)}`;
-      cnt.title = 'شمارش دوره جاری (۳۰ روز، بعد از آن هر ماه میلادی ریست می‌شود)';
+      cnt.title = 'شمارش ۳۰ روز اخیر';
 
       const lblO = document.createElement('label'); lblO.className = 'offl';
       lblO.title = 'خاموش کردن: بدون هیچ تعاملی و به انتهای لیست می‌رود';
@@ -736,7 +758,7 @@ function renderOrg() {
         if (t) u.note = t; else delete u.note;
         saveOrg();
       });
-      row.append(dEl, av, nc, cnt, lamp, lblS, stars, nb, lblO, x);
+      row.append(dEl, av, nc, cnt, lamp, ...drawer('o:' + k, u, [lblS, stars, nb, lblO, x]));
       el.appendChild(row);
     });
   });
@@ -838,7 +860,7 @@ function bindFold(det, key) {
   });
 }
 function syncFolds() {
-  [['foldS', 'S'], ['foldOrg', 'org'], ['foldScanAll', 'scanall'], ['foldTo', 'to'], ['foldDebt', 'debt'], ['foldSug', 'sug'], ['foldRep', 'rep'], ['foldMaint', 'maint']].forEach(([id, key]) => {
+  [['foldS', 'S'], ['foldOrg', 'org'], ['foldScanAll', 'scanall'], ['foldTo', 'to'], ['foldDebt', 'debt'], ['foldSug', 'sug'], ['foldRep', 'rep'], ['foldMaint', 'maint'], ['foldOrgSet', 'orgset']].forEach(([id, key]) => {
     const det = $(id); if (!det) return;
     bindFold(det, key);
     const want = !!(ui.fold && ui.fold[key]);
@@ -1105,7 +1127,7 @@ function orgPass(k, wid) { // جستجو و فیلترهای لیست ارگان
   const u = orgMeta.users[k];
   if (orgQuery && !u.name.toLowerCase().includes(orgQuery)) return false;
   const f = orgFilter;
-  if (f.lamp) { const t = theirCount(k, wid); if ((t === 0 ? 'l0' : t < 3 ? 'l1' : 'l2') !== f.lamp) return false; }
+  if (f.lamp) { const v = followsOf(k); if ((v === true ? 'l2' : v === false ? 'l0' : 'lu') !== f.lamp) return false; }
   if (f.type === 'smart' && !u.smart) return false;
   if (f.type === 'star' && starLevel(u) === 0) return false;
   if (f.type === 'nostar' && starLevel(u) > 0) return false;
@@ -1136,7 +1158,7 @@ function debtCompute() {
   const pending = [];
   Object.keys(orgMeta.users).forEach(k => {
     const u = orgMeta.users[k];
-    if (u.off || clickedToday(k)) return;
+    if (u.off || u.debtSkip === today || clickedToday(k)) return; // debtSkip = امروز با ✕ از بدهی برداشتم
     const lt = lastCommentTs(k); if (!lt) return;
     const mine = lastMineDay(k);
     if (mine && mine >= dayStr(new Date(lt))) return; // بعد از آخرین کامنتش به او تعامل کرده‌ام
@@ -1148,7 +1170,7 @@ function debtCompute() {
   pending.forEach(p => { if (!snap.ids.includes(p.k)) { snap.ids.push(p.k); changed = true; } });
   if (changed && Object.keys(orgMeta.users).length) saveOrg();
   const pend = new Set(pending.map(p => p.k));
-  const ids = snap.ids.filter(k => orgMeta.users[k]);
+  const ids = snap.ids.filter(k => orgMeta.users[k] && orgMeta.users[k].debtSkip !== today);
   return { pending, total: ids.length, done: ids.filter(k => !pend.has(k)).length };
 }
 function renderDebt() {
@@ -1160,7 +1182,18 @@ function renderDebt() {
     if (!d.pending.length) { el.innerHTML = '<div class="empty">کسی منتظر تعامل تو نیست.</div>'; return; }
     d.pending.slice(0, 25).forEach(p => {
       const lv = starLevel(p.u);
-      el.appendChild(miniRow(p.k, p.u, 'آخرین کامنت او: ' + agoText(p.lt) + (p.u.smart ? ' | S' : '') + (lv ? ' | ' + '★'.repeat(lv) : ''), []));
+      const row = miniRow(p.k, p.u, 'آخرین کامنت او: ' + agoText(p.lt) + (p.u.smart ? ' | S' : '') + (lv ? ' | ' + '★'.repeat(lv) : ''), []);
+      // چراغ فالو: سبز = فالورم است، قرمز = نیست، خاکستری = هنوز بررسی نشده
+      const fol = followsOf(p.k), lamp = document.createElement('span');
+      lamp.className = 'lamp ' + (fol === true ? 'l2' : fol === false ? 'l0' : 'lu');
+      lamp.title = fol === true ? 'مرا فالو دارد' : fol === false ? 'مرا فالو ندارد' : 'هنوز بررسی نشده؛ پروفایلش را باز کن';
+      lamp.style.flex = 'none';
+      row.prepend(lamp);
+      const del = document.createElement('button'); del.textContent = '✕'; del.title = 'برداشتن از بدهی امروز (در لیست می‌ماند)';
+      del.style.cssText = 'background:#8b1d1d;color:#fff';
+      del.addEventListener('click', () => { p.u.debtSkip = dayStr(new Date()); saveOrg(); renderDebt(); });
+      row.appendChild(del);
+      el.appendChild(row);
     });
     if (d.pending.length > 25) { const m = document.createElement('div'); m.className = 'empty'; m.textContent = `و ${d.pending.length - 25} نفر دیگر (پایین‌تر در اولویت)`; el.appendChild(m); }
   });
@@ -1393,6 +1426,7 @@ function load() {
     typingTs = (all.xec_typing || {}).ts || 0;
     fullUnlocked = !!all.xec_full_ok;
     orgMeta = Object.assign(defOrg(), all.xec_org_meta || {});
+    folMap = all.xec_fol || {};
     orgIn = all.xec_org_in || {};
     bridge = Object.assign({ sessions: [] }, all.xec_bridge || {});
     bk = all.xec_backup || {};
@@ -1438,7 +1472,14 @@ function load() {
     if ((all.xec_newposts || []).length) consumeNewPosts(all.xec_newposts);
   });
 }
-chrome.storage.local.onChanged.addListener(load);
+// چند تغییر پشت سر هم = یک بار بازسازی؛ تغییرِ فقط اواتار/فالو حداکثر هر ۵ ثانیه
+let loadTimer = 0;
+chrome.storage.local.onChanged.addListener(ch => {
+  const soft = Object.keys(ch).every(k => k === 'xec_avatars' || k === 'xec_fol');
+  if (loadTimer && soft) return;
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { loadTimer = 0; load(); }, soft ? 5000 : 250);
+});
 
 function migrate(all) {
   const sid = newId();
@@ -1602,7 +1643,6 @@ function toTab(sid, msg, cb) {
 function needSetup(sid) {
   const m = S[sid].meta;
   if (!m.target) { setStatus(sid, 'اول لینک پستی را که باید اسکن شود وارد کن.'); return true; }
-  if (!Object.keys(m.links).length) { setStatus(sid, 'اول لینک‌ها را رها کن (Paste)، بعد اسکرول را شروع کن.'); return true; }
   return false;
 }
 function checkPostFor(sid, tg, cb) {
@@ -2220,9 +2260,14 @@ const sFirstTs = k => (firstMap[k] && firstMap[k].ts) || 0;
 // گروه‌ها: ۰) ساعت دارد ۲) هنوز ساعتی ثبت نشده ۳) خاموش
 const sGroup = k => sMeta.users[k].off ? 3 : sFirstTs(k) ? 0 : 2;
 const clockMin = ts => { if (!ts) return 0; const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
+const sFol = k => { const f = followsOf(k); return f === true ? 0 : f === false ? 2 : 1; };
 function sSortedKeys() { // درون هر گروه: اسمارت و ستاره‌ها، بعد تازه‌ترین ساعت، بعد ترتیب افزودن
   const pos = {}; (sMeta.order || []).forEach((k, i) => { pos[k] = i; });
+  // فالو دارند اول، بررسی‌نشده وسط، فالو ندارند آخر؛ خاموش‌ها پایین‌ترین
+  const fg = k => { const f = followsOf(k); return f === true ? 0 : f === false ? 2 : 1; };
   return Object.keys(sMeta.users).sort((a, b) =>
+    (sMeta.users[a].off ? 1 : 0) - (sMeta.users[b].off ? 1 : 0) || fg(a) - fg(b) ||
+    !!sMeta.users[a].off - !!sMeta.users[b].off || sFol(a) - sFol(b) || // اول فالوکننده‌ها، بعد نامشخص، آخر بدون فالو
     sGroup(a) - sGroup(b) || sTier(a) - sTier(b) || (clockMin(sFirstTs(b)) - clockMin(sFirstTs(a))) ||
     ((pos[a] === undefined ? 1e9 : pos[a]) - (pos[b] === undefined ? 1e9 : pos[b])));
 }
@@ -2257,7 +2302,7 @@ $('sMe').addEventListener('change', e => {
   if (creditCheck(e.target.value)) { e.target.value = sMeta.me ? '@' + sMeta.me : ''; return; }
   sMeta.me = cleanUser(e.target.value); saveS();
 });
-$('sSearch').addEventListener('input', e => { sQuery = e.target.value.trim().replace(/^@/, '').toLowerCase(); renderS(); });
+$('sSearch').addEventListener('input', e => { sQuery = e.target.value.trim().replace(/^@/, '').toLowerCase(); sLimit = S_PAGE; renderS(); });
 
 // نتیجه‌ی ساخت ریپلای فقط روی کاربران همین پوشه اثر می‌گذارد
 function applyOutcomeS(k, type, reason, follows) {
@@ -2286,7 +2331,6 @@ function sCountClick(k) {
 function sOpenUser(name) {
   const wantQuote = !!(gem.auto && gem.key);
   const k = name.toLowerCase();
-  if (!wantQuote && sMeta.users[k]) sCountClick(k); // ساخت ریپلای در دسترس نیست: خودم دستی تعامل می‌کنم
   chrome.tabs.create({ url: 'https://x.com/' + name, active: true }, tab => {
     if (!tab) return;
     const skipWhy = !wantQuote ? (!gem.key ? 'کلید Gemini وارد نشده است (کشوی بالای پنل).' : 'تیک «ساخت خودکار ریپلای» خاموش است.') : '';
@@ -2295,6 +2339,30 @@ function sOpenUser(name) {
 }
 
 function sArchiveOnly() { return (sMeta.followersArchive || []).filter(a => !sMeta.users[a.name.toLowerCase()]); }
+// پوشه S با هزاران کاربر: هر بار فقط یک بخش ساخته می‌شود تا پنل سبک بماند
+const S_PAGE = 100;
+// منوی کشویی هر ردیف: تیک S، ستاره‌ها، یادداشت، خاموش و حذف. فقط یکی باز است و با بازسازی لیست باز می‌ماند
+let openDrw = '';
+function drawer(id, u, items) {
+  const d = document.createElement('span'); d.className = 'drw' + (openDrw === id ? ' open still' : '');
+  d.dataset.id = id; d.append(...items);
+  const b = document.createElement('button'); b.className = 'drwb';
+  const n = starsOf(u).filter(Boolean).length;
+  b.textContent = (u.smart ? 'S ' : '') + (n ? '★' + n + ' ' : '') + '⋮';
+  b.title = 'منوی این کاربر';
+  b.addEventListener('click', () => {
+    openDrw = openDrw === id ? '' : id;
+    document.querySelectorAll('.drw').forEach(x => { x.classList.remove('still'); x.classList.toggle('open', x.dataset.id === openDrw); });
+  });
+  return [d, b];
+}
+// کلیک بیرون از منو آن را می‌بندد
+document.addEventListener('click', e => {
+  if (!openDrw || !e.target.isConnected || e.target.closest('.drw, .drwb')) return;
+  openDrw = '';
+  document.querySelectorAll('.drw.open').forEach(x => x.classList.remove('open'));
+});
+let sLimit = S_PAGE;
 function renderS() {
   const meEl = $('sMe'); if (document.activeElement !== meEl) meEl.value = sMeta.me ? '@' + sMeta.me : '';
   const keys = sSortedKeys();
@@ -2313,7 +2381,7 @@ function renderS() {
 
   fill($('sList'), el => {
     if (!shown.length) { el.innerHTML = '<div class="empty">' + (sQuery ? 'کاربری با این نام پیدا نشد' : 'موردی نیست') + '</div>'; return; }
-    shown.forEach(k => {
+    shown.slice(0, sLimit).forEach(k => {
       const u = sMeta.users[k];
       const row = document.createElement('div'); row.className = 'orow' + (u.off ? ' off' : '');
 
@@ -2325,7 +2393,7 @@ function renderS() {
       dEl.title = (fts ? 'ساعت ثبت‌شده (ثابت): ' + fmtClock(fts) + ' (ساعت سیستم)' : 'هنوز ساعتی ثبت نشده؛ با کلیک بعدی بررسی می‌شود') + ' | ' + daysInList(u) + ' روز در لیست';
 
       let av;
-      if (avatars[k]) { av = document.createElement('img'); av.src = avatars[k]; av.alt = ''; } else { av = document.createElement('span'); }
+      if (avatars[k]) { av = document.createElement('img'); av.loading = 'lazy'; av.decoding = 'async'; av.src = avatars[k]; av.alt = ''; } else { av = document.createElement('span'); }
       av.className = 'av';
 
       const a = document.createElement('a');
@@ -2360,10 +2428,17 @@ function renderS() {
       x.addEventListener('click', () => { if (!confirm(`@${u.name} از لیست S حذف شود؟`)) return; sRemove(k); saveS(); });
 
       const fd = document.createElement('span');
-      if (u.follows === true) { fd.className = 'fdot'; fd.title = 'این کاربر شما را دنبال می‌کند' + (u.followsTs ? ' (آخرین بررسی: ' + new Date(u.followsTs).toLocaleDateString('fa-IR') + ')' : ''); }
-      row.append(dEl, av, nameCell(a, k), ...(u.follows === true ? [fd] : []), cnt, lblS, stars, lblO, x);
+      const isFol = followsOf(k) === true;
+      if (isFol) { fd.className = 'fdot'; fd.title = 'این کاربر شما را دنبال می‌کند' + (u.followsTs ? ' (آخرین بررسی: ' + new Date(u.followsTs).toLocaleDateString('fa-IR') + ')' : ''); }
+      row.append(dEl, av, nameCell(a, k), ...(isFol ? [fd] : []), cnt, ...drawer('s:' + k, u, [lblS, stars, lblO, x]));
       el.appendChild(row);
     });
+    if (shown.length > sLimit) {
+      const more = document.createElement('button'); more.style.width = '100%';
+      more.textContent = `نمایش ${Math.min(S_PAGE, shown.length - sLimit)} نفر بعدی (${shown.length - sLimit} مانده)`;
+      more.addEventListener('click', () => { sLimit += S_PAGE; renderS(); });
+      el.appendChild(more);
+    }
   });
 
   const whiteToday = keys.filter(k => sWhite(k)).length;

@@ -1591,9 +1591,13 @@
 
   async function recordManual(info, S) {
     const k = info.handle.toLowerCase();
-    const st = await getStore(['xec_org_meta', 'xec_manual', 'xec_org_cids']);
+    const st = await getStore(['xec_org_meta', 'xec_manual', 'xec_org_cids', 'xec_s_meta']);
     const om = st.xec_org_meta || { users: {} };
     const meL = (om.me || '').toLowerCase();
+    // پوشه S: ریپلای دستی روی پروفایل یا تویتِ خودِ او همین‌جا شمرده می‌شود
+    const inS = !!(st.xec_s_meta && st.xec_s_meta.users && st.xec_s_meta.users[k]) && info.whereOk && !REPLY_LABEL.test(info.text);
+    if (inS) { await pushRaw({ folder: 's', user: k, type: 'ok' }); S.push([`✓ پوشه S: ریپلای @${info.handle} شمرده شد`, 'ok']); }
+    if (inS && !(om.users && om.users[k])) return true;
     if (!meL) S.push(['⚠ یوزرنیم خودت در پوشه ارگانیک وارد نشده', 'warn']);
     if (k === meL) { S.push(['✗ این تویت خودِ توست', 'err']); return false; }
     if (!om.users || !om.users[k]) { S.push([`✗ @${info.handle} در لیست ارگانیک نیست`, 'err']); return false; }

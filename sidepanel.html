@@ -84,6 +84,7 @@
   .l0{background:#e0245e;box-shadow:0 0 6px #e0245e}
   .l1{background:#ffd400;box-shadow:0 0 6px #ffd400}
   .l2{background:#17bf63;box-shadow:0 0 6px #17bf63}
+  .lu{background:#66757f}
   .orow label{display:flex;align-items:center;gap:3px;font-size:11px;color:#aab8c2;flex:none}
   .orow a.uname{flex:1;direction:ltr;text-align:left;color:#1d9bf0;text-decoration:none;overflow:hidden;text-overflow:ellipsis}
   .orow a.uname.new{color:#3ddc84}
@@ -112,6 +113,12 @@
   .orow.off{opacity:.45}
   .orow .fdot{flex:none;width:10px;height:10px;border-radius:50%;background:#22c55e;box-shadow:0 0 6px #22c55e;cursor:default}
   .orow label.offl{font-size:13px;cursor:pointer}
+  .orow{position:relative}
+  .orow .drw{display:none;position:absolute;top:0;bottom:0;right:0;margin-right:46px;align-items:center;gap:8px;padding:0 10px;background:#1c2b3a;border:1px solid #1d9bf0;border-radius:6px;z-index:5;box-shadow:-6px 0 12px #0008}
+  .orow .drw.open{display:flex;animation:drwIn .18s ease-out}
+  .orow .drw.open.still{animation:none}
+  @keyframes drwIn{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
+  .orow .drwb{flex:none;min-width:38px;padding:2px 4px;font-size:11px;background:#22303c;color:#aab8c2;white-space:nowrap}
   .orow .x{flex:none;width:22px;padding:2px 0;background:#c0222c;line-height:16px;font-size:14px}
   .week{border:1px solid #38444d;border-radius:8px;margin-top:6px;background:#0f1923}
   .whead{display:flex;align-items:center;gap:6px;padding:6px}
@@ -188,7 +195,7 @@
     <button id="tabLinks" class="tab on">پوشه غیرارگانیک</button>
     <button id="tabNon" class="tab">پوشه اسکن</button>
     <button id="tabOrg" class="tab">پوشه ارگانیک</button>
-    <button id="tabBridge" class="tab">پل من</button>
+    <button id="tabBridge" class="tab">پل</button>
   </div>
 
 
@@ -379,8 +386,9 @@
       <div class="hint">این اسکن فقط تویت و کامنت‌ها را می‌خواند تا تعامل کاربرانِ موجود در لیست را ثبت کند؛ هیچ کاربر جدیدی به لیست اضافه نمی‌کند. اسکن نشست‌های «پوشه اسکن» هم همین تعامل را برای کاربران لیست ثبت می‌کند.</div>
     </div>
     </div></details>
+    
 
-    <details class="fold" id="foldDebt"><summary><span>بدهی تعامل (کارهای امروز)</span><span class="tag" id="debtTag"></span></summary><div class="foldbody">
+    <details class="fold" id="foldDebt" style="display:none"><summary><span>بدهی تعامل (کارهای امروز)</span><span class="tag" id="debtTag"></span></summary><div class="foldbody">
       <div class="box">
         <div class="hint">کسانی که با تو تعامل کرده‌اند و تو هنوز بعد از آخرین کامنتشان به آن‌ها تعامل نکرده‌ای. اول اسمارت‌ها و ستاره‌دارها، بعد جدیدترین. با کلیک روی یوزرنیم، مثل لیست پایین باز می‌شود.</div>
         <div class="pbar"><div id="debtBar"></div></div>
@@ -411,7 +419,7 @@
       </div>
       <input type="search" id="orgSearch" placeholder="🔍 جستجوی یوزرنیم در لیست..." style="margin-top:6px">
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">
-        <select id="fLamp" class="fs"><option value="">چراغ: همه</option><option value="l0">قرمز (۰ این هفته)</option><option value="l1">زرد (۱ تا ۲)</option><option value="l2">سبز (۳ و بیشتر)</option></select>
+        <select id="fLamp" class="fs"><option value="">چراغ: همه</option><option value="l2">سبز (فالو دارد)</option><option value="l0">قرمز (فالو ندارد)</option><option value="lu">خاکستری (بررسی نشده)</option></select>
         <select id="fType" class="fs"><option value="">نوع: همه</option><option value="smart">اسمارت</option><option value="star">ستاره‌دار</option><option value="nostar">بدون ستاره</option></select>
         <select id="fLast" class="fs"><option value="">آخرین کامنت او: همه</option><option value="7">تا ۷ روز پیش</option><option value="14">تا ۱۴ روز پیش</option><option value="30">تا ۳۰ روز پیش</option><option value="old">بیش از ۳۰ روز یا هیچ</option></select>
       </div>
@@ -419,6 +427,8 @@
       <div class="stats" id="orgCounter" style="color:#e7e9ea;font-size:13px;border-top:1px solid #38444d;padding-top:6px"></div>
     </div>
 
+    <details class="fold" id="foldOrgSet"><summary><span>⚙️ تنظیمات</span></summary><div class="foldbody">
+    
     <div class="box">
       <div class="head">
         <button id="semiArrow" class="arrow gray" title="باز/بسته">▼</button>
@@ -438,7 +448,6 @@
         <div class="stats" id="semiStatus"></div>
       </div>
     </div>
-
     <div class="box">
       <div class="head">
         <button id="fullArrow" class="arrow gray" title="باز/بسته">▼</button>
@@ -471,19 +480,16 @@
         </div>
       </div>
     </div>
-
     <div class="box" id="autoReportBox" hidden>
       <h3>گزارش کامنت‌های ساخته‌نشده</h3>
       <div id="autoReport"></div>
     </div>
-
     <details class="fold" id="foldRep"><summary><span>گزارش هفتگی</span></summary><div class="foldbody">
       <div class="box">
         <div class="rep" id="repBody"></div>
         <div class="row"><button id="repCopy" class="gray">کپی گزارش</button></div>
       </div>
     </div></details>
-
     <details class="fold" id="foldMaint"><summary><span>نگه‌داری لیست، آرشیو و پشتیبان‌گیری</span></summary><div class="foldbody">
       <div class="box">
         <h3>آرشیو خودکار کاربران ساکت <span class="n" id="arcCount"></span></h3>
@@ -508,22 +514,36 @@
         <div class="hint" id="bkStatus"></div>
       </div>
     </div></details>
-
     <div class="box">
       <h3>عیب‌یابی ساخت ریپلای</h3>
       <div class="row" style="margin-top:0"><button id="flowLogBtn" class="gray">کپی گزارش مراحل ریپلای</button></div>
       <textarea id="flowLogTxt" style="height:90px;margin-top:6px;font-size:11px" readonly placeholder="بعد از کلیک روی یک یوزر و تمام شدن کار، اینجا را بزن و گزارش را برایم بفرست..."></textarea>
     </div>
-
     <div class="box">
       <h3>سوابق هفتگی</h3>
       <div id="orgWeeks"></div>
     </div>
+    </div></details>
+
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
   </div>
   <!-- پوشه پل من: برای هر دوست یک نشست؛ هر نشست دو رمز (رمز من برای او / رمز او برای من) -->
   <div id="paneBridge" class="pane" hidden>
     <div class="box">
-      <h3>پل من</h3>
+      <h3>پل</h3>
       <div class="hint">برای هر دوست یک نشست بساز؛ نام نشست همان یوزرنیم X اوست. هر نشست دو رمز دارد: «رمز من برای او» را تو به دوستت می‌دهی و «رمز او برای من» را او به تو می‌دهد. هر رمز قرار است فقط برای یک دستگاه و فقط برای همین نشست کار کند.</div>
       <div class="row"><input type="text" id="brUser" placeholder="@یوزرنیم دوست یا لینک پروفایلش"><button id="brAdd" class="fixed">+ نشست</button></div>
       <div class="hint" id="brMsg"></div>

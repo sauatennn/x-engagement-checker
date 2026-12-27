@@ -23,5 +23,32 @@
     for (const k in av) { if (over <= 0) break; if (!mine[k]) { delete av[k]; over--; } }
     await chrome.storage.local.set({ xec_avatars: av });
   };
-  setInterval(() => collect().catch(() => {}), 4000);
+  // فالو بودن: نشان «Follows you» در لیست‌ها و سربرگ پروفایل (بدون کلیک یا درخواست اضافه)
+  let prev = '';
+  const follows = async () => {
+    if (document.hidden || !chrome.runtime?.id) return;
+    const st = await chrome.storage.local.get(['xec_fol', 'xec_org_meta']);
+    const map = st.xec_fol || {}, me = (st.xec_org_meta?.me || '').toLowerCase();
+    const path = location.pathname.toLowerCase().split('/').filter(Boolean);
+    let changed = false;
+    const set = (k, v) => { if (k && k !== me && (!map[k] || map[k].f !== v)) { map[k] = { f: v, at: Date.now() }; changed = true; } };
+    for (const cell of document.querySelectorAll('[data-testid="UserCell"]')) {
+      const c = cell.querySelector('[data-testid^="UserAvatar-Container-"]');
+      if (!c) continue;
+      const k = c.getAttribute('data-testid').slice('UserAvatar-Container-'.length).toLowerCase();
+      if (cell.querySelector('[data-testid="userFollowIndicator"]')) set(k, true);
+      else if (me && path[0] === me && path[1] === 'following') set(k, false);
+    }
+    // سربرگ پروفایل: فقط وقتی دو بار پشت سر هم یک نتیجه بدهد ثبت می‌شود (تا صفحه کامل بارگذاری شده باشد)
+    const col = document.querySelector('[data-testid="primaryColumn"]'), un = col && col.querySelector('[data-testid="UserName"]');
+    let now = '';
+    if (un && path.length && un.textContent.toLowerCase().includes('@' + path[0]) && col.querySelector('[data-testid$="-follow"], [data-testid$="-unfollow"]')) {
+      const v = !!un.querySelector('[data-testid="userFollowIndicator"]') || /Follows you|شما را دنبال می‌کند/i.test(un.innerText || '');
+      now = path[0] + ':' + v;
+      if (now === prev) set(path[0], v);
+    }
+    prev = now;
+    if (changed) await chrome.storage.local.set({ xec_fol: map });
+  };
+  setInterval(() => { collect().catch(() => {}); follows().catch(() => {}); }, 3000);
 })();
