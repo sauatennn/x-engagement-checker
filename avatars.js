@@ -50,5 +50,30 @@
     prev = now;
     if (changed) await chrome.storage.local.set({ xec_fol: map });
   };
-  setInterval(() => { collect().catch(() => {}); follows().catch(() => {}); }, 3000);
+  // ریپلای به من («Replying to @من») از کاربران پوشه S، حتی بدون اسکن
+  const replies = async () => {
+    if (document.hidden || !chrome.runtime?.id) return;
+    const st = await chrome.storage.local.get(['xec_org_meta', 'xec_s_meta', 'xec_org_in']);
+    const me = (st.xec_org_meta?.me || st.xec_s_meta?.me || '').toLowerCase();
+    if (!/^\w+$/.test(me)) return;
+    const re = new RegExp('(Replying to|در پاسخ به)[\\s\\S]{0,80}?@' + me + '(?!\\w)', 'i');
+    const inb = st.xec_org_in || {};
+    let changed = false;
+    for (const a of document.querySelectorAll('article[data-testid="tweet"]')) {
+      const c = a.querySelector('[data-testid^="UserAvatar-Container-"]');
+      const k = c && c.getAttribute('data-testid').slice('UserAvatar-Container-'.length).toLowerCase();
+      if (!k || k === me || !st.xec_s_meta?.users?.[k] || st.xec_org_meta?.users?.[k]) continue;
+      const body = a.querySelector('[data-testid="tweetText"]');
+      let head = a.innerText || '';
+      if (body && body.innerText) head = head.split(body.innerText)[0]; // متن خود تویت حساب نمی‌شود
+      if (!re.test(head)) continue;
+      const time = a.querySelector('a[href*="/status/"] time');
+      const id = time && (time.closest('a').getAttribute('href').match(/status\/(\d+)/) || [])[1];
+      if (!id || inb[k]?.['r' + id]) continue;
+      (inb[k] = inb[k] || {})['r' + id] = Date.parse(time.getAttribute('datetime')) || Date.now();
+      changed = true;
+    }
+    if (changed) await chrome.storage.local.set({ xec_org_in: inb });
+  };
+  setInterval(() => { collect().catch(() => {}); follows().catch(() => {}); replies().catch(() => {}); }, 3000);
 })();

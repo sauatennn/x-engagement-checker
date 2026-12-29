@@ -262,14 +262,30 @@ const TASKS = {
   translate: 'Translate the given comment into natural Persian. Respond ONLY with a JSON object {"fa": string}.',
   polish: 'The user wrote a short reply in Persian. Translate its MEANING into natural, casual English, the way a native speaker would write it as a reply on X (Twitter). Accuracy of meaning comes first: keep who does what, negations, and cause and effect exactly. If a post is given as context, read and understand it BEFORE translating: the reply is about that post, so when a Persian word is ambiguous, misspelled, a transliterated name or term, or refers to something unstated, choose the meaning and the English wording that fit the post (use the exact names and terms from the post). Never add claims or opinions from the post that the user did not write. The Persian may contain typing mistakes or missing spaces; read it as the most likely intended words. Do not translate word for word and do not copy Persian sentence structure: choose the phrasing and prepositions a native speaker would really use (for example say trade on a phone, not trade with a phone). Keep the user\'s meaning, tone, level of casualness and length; do not add, remove or invent ideas, greetings or extra sentences. Fix grammar and spelling, and make sure the result reads as correct English. Write in lowercase letters, with one exception: the pronoun I and its contractions (I, I\'m, I\'ll, I\'ve, I\'d) must always be capitalized. Punctuation is allowed: keep the punctuation marks, emojis, hashtags and symbols the user wrote (convert Persian punctuation to its English equivalent, for example the Persian comma, question mark and semicolon), and use apostrophes in contractions where English needs them (for example dont becomes don\'t). Do not add punctuation, exclamation marks or emojis the user did not write. Addressing the other person: if the user wrote a name or an explicit term of address (for example a name, brother, sister, sir, madam, lady, dear, my dear), keep it faithfully and do NOT replace it with friend. Only when the user addresses the other person in a generic way without any name or gendered term (for example the Persian words for friend or buddy) write the full word friend. Never use the abbreviation fr. Do not add any address the user did not write. For a third person whose gender is unknown use they. Respond ONLY with a JSON object {"en": string}.'
 };
+// لحن ریپلای (منوی «لحن»)؛ فقط شیوه‌ی گفتن را عوض می‌کند
+const TONES = {
+  funny: 'playful and witty, with light humor',
+  friendly: 'warm and friendly, like talking to a good friend',
+  support: 'supportive and encouraging toward the person',
+  sarcasm: 'gently sarcastic and teasing, never insulting',
+  curious: 'curious; end with one short natural question related to the reply',
+  excited: 'energetic and excited',
+  formal: 'polite and respectful',
+  crypto: 'crypto Twitter slang (gm, ser, LFG and similar) where it fits naturally, without overdoing it',
+  short: 'as short as possible, a few words that keep the same point'
+};
+
 async function geminiTask({ key, model, kind, text, context }) {
   if (!key) return { error: 'کلید Gemini وارد نشده است.' };
   let sys = TASKS[kind];
   if (!sys) return { error: 'نوع کار نامعتبر است.' };
+  let tone = '';
+  if (kind === 'polish') tone = TONES[((await chrome.storage.local.get('xec_settings')).xec_settings || {}).tone] || '';
+  if (tone) sys += `\n\nREQUESTED TONE for the English reply: ${tone}. The tone changes only the wording and style. Keep the meaning and every claim of the Persian reply; do not invent facts.`;
   const body = {
     systemInstruction: { parts: [{ text: sys }] },
     contents: [{ role: 'user', parts: [{ text: kind === 'polish' && context ? `POST BEING REPLIED TO (context only, never translate or copy it):\n${String(context).slice(0, 2000)}\n\nMY PERSIAN REPLY (translate only this):\n${text}` : String(text || '') }] }],
-    generationConfig: { temperature: kind === 'polish' ? 0.1 : 0.3, responseMimeType: 'application/json' }
+    generationConfig: { temperature: kind === 'polish' ? (tone ? 0.6 : 0.1) : 0.3, responseMimeType: 'application/json' }
   };
   return withModels(key, model, body, j => (j.fa || j.en) ? { fa: String(j.fa || '').trim(), en: kind === 'polish' ? cleanPlain(String(j.en || '').trim()) : String(j.en || '').trim() } : null);
 }

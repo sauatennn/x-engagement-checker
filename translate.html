@@ -23,7 +23,7 @@
   button.mic{width:32px;padding:3px 0;background:#223545}
   button.mic.on{background:#b91c1c}
   .hintkeys{font-size:10px;color:#71808c;line-height:1.5}
-  select#mode{flex:1;min-width:0;color:#ffd866;border-color:#5b4a00;padding:4px}
+  select#mode,#tone{flex:1;min-width:0;color:#ffd866;border-color:#5b4a00;padding:4px}
   input#omitN{width:52px;text-align:center;color:#ffd866;border-color:#5b4a00;padding:4px}
   #en{direction:ltr;text-align:left;margin-top:8px;background:#0f1923;border-radius:8px;padding:8px 10px;font-size:calc(14px + var(--fd));line-height:1.6;white-space:pre-wrap;min-height:20px}
   .hl{background:#5b4a00;color:#ffd866;border-radius:3px;padding:0 3px;font-weight:700}
@@ -48,7 +48,8 @@
 <div class="lab">ریپلای من (فارسی)</div>
 <div class="labrow"><button class="lang" id="lang" title="تغییر ورودی فارسی / انگلیسی (Ctrl+Space)">FA</button><button class="mic" id="mic" title="تایپ صوتی فارسی (صدا برای تبدیل به متن به سرویس گوگل می‌رود)">🎤</button><span class="hintkeys">Ctrl+Space = فارسی/انگلیسی · Enter = ترجمه</span></div>
 <textarea id="fa" rows="3" placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
-<div class="labrow"><span class="hintkeys" style="flex:none">حالت:</span><select id="mode"><option value="full">کل متن کپی شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" id="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
+<div class="labrow"><span class="hintkeys" style="flex:none">لحن:</span><select id="tone"><option value="">عادی</option><option value="funny">😄 شوخی</option><option value="friendly">🤝 دوستانه</option><option value="support">👏 تشویقی</option><option value="sarcasm">😏 طعنه‌ی ملایم</option><option value="curious">🤔 کنجکاو (با سؤال)</option><option value="excited">🔥 هیجانی</option><option value="formal">🎩 محترمانه</option><option value="crypto">💎 کریپتویی</option><option value="short">✂️ خیلی کوتاه</option></select></div>
+    <div class="labrow"><span class="hintkeys" style="flex:none">حالت:</span><select id="mode"><option value="full">کل متن کپی شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" id="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
 <button class="green" id="go">ترجمه و آماده‌سازی (کپی در کلیپ‌بورد)</button>
 <div id="st"></div>
 <div id="en"></div>

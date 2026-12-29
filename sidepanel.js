@@ -217,31 +217,42 @@ function followsOf(k) {
   const u = sMeta && sMeta.users[k];
   return u && typeof u.follows === 'boolean' ? u.follows : null;
 }
-// ترتیب خودکار: ۱) تیک S و ستاره (هرگز جابه‌جا نمی‌شوند)  ۲) فعال‌ها  ۳) تعداد «او» در ۳۰ روز
-// ۴) روزهای بیشتر  ۵) سابقه‌ی بیشتر. کامنت دادن من ترتیب را عوض نمی‌کند (رنگ سفید نشانه‌ی آن است). خاموش‌ها آخر
+// ترتیب ساده: ۱) ویژه (S و ستاره)  ۲) معمولی  ۳) پایین (چراغ قرمز یا ضربدر)  ۴) خاموش
+// داخل هر طبقه: «او» بیشتر، بالاتر (برابر: قدیمی‌تر)
+const downOf = k => orgMeta.users[k].cross || followsOf(k) === false ? 1 : 0; // فالورم نیست: حتی با ستاره پایین
 function sortedOrgKeys() {
-  const info = {}, now = Date.now(), from = last30();
-  Object.keys(orgMeta.users).forEach(k => {
-    const u = orgMeta.users[k], all = Object.values(orgIn[k] || {});
-    const recent = all.filter(ts => ts >= from);
-    const last = Math.max(0, ...all);
-    info[k] = {
-      their: recent.length,
-      days: new Set(recent.map(ts => dayStr(new Date(ts)))).size,
-      low: recent.length < 3 && !u.smart && !starLevel(u) ? 1 : 0,
-      idle: now - (last || u.added || now) > 5 * 864e5 ? 1 : 0, // همان معیار عدد قرمز
-      added: u.added || now
-    };
-  });
-  return Object.keys(info).sort((a, b) => {
-    const x = info[a], y = info[b];
-    return isOff(a) - isOff(b) || tierOf(a) - tierOf(b) || x.idle - y.idle || x.low - y.low ||
-      y.their - x.their || y.days - x.days || x.added - y.added ||
-      orgMeta.users[a].name.toLowerCase().localeCompare(orgMeta.users[b].name.toLowerCase());
-  });
+  const their = {};
+  Object.keys(orgMeta.users).forEach(k => { their[k] = periodTheir(k); });
+  return Object.keys(their).sort((a, b) =>
+    isOff(a) - isOff(b) || downOf(a) - downOf(b) || tierOf(a) - tierOf(b) || their[b] - their[a] ||
+    (orgMeta.users[a].added || 0) - (orgMeta.users[b].added || 0) ||
+    orgMeta.users[a].name.toLowerCase().localeCompare(orgMeta.users[b].name.toLowerCase()));
 }
 
 // هر یوزر «ارگانیک» که در نشست‌های پوشه غیرارگانیک دیده شود، خودکار به لیست پوشه ارگانیک اضافه می‌شود
+// پوشه S ← ارگانیک: کسی که در ارگانیک است در S نمی‌ماند؛ کسی از S که به من کامنت بدهد منتقل می‌شود
+function moveFromS() {
+  const me = (orgMeta.me || '').toLowerCase();
+  let ch = false;
+  Object.keys(sMeta.users || {}).forEach(k => {
+    const s = sMeta.users[k];
+    let u = orgMeta.users[k];
+    if (!u) {
+      if (k === me || (orgMeta.removed || {})[k] || (orgMeta.archived || {})[k]) return; // خودم قبلاً از ارگانیک حذفش کرده‌ام
+      const commented = Object.keys(orgIn[k] || {}).length > 0 ||
+        order.some(sid => S[sid].seen[k] && ['organic', 'engaged'].includes(entry(sid, k).status));
+      if (!commented) return;
+      u = orgMeta.users[k] = { name: s.name, added: s.added || Date.now(), smart: false, star: false, clickDays: [] };
+    }
+    // تیک S، ستاره‌ها و سابقه‌ی کامنت‌های من همراه کاربر می‌آید
+    u.smart = u.smart || !!s.smart;
+    if (!starLevel(u) && (s.stars || []).some(Boolean)) u.stars = s.stars.slice();
+    u.clickDays = Array.from(new Set([...(u.clickDays || []), ...(s.clickDays || [])])).sort();
+    sRemove(k);
+    ch = true;
+  });
+  if (ch) { saveOrg(); saveS(); }
+}
 function syncOrganic() {
   let ch = false;
   const meOrg = (orgMeta.me || '').toLowerCase();
@@ -758,7 +769,15 @@ function renderOrg() {
         if (t) u.note = t; else delete u.note;
         saveOrg();
       });
-      row.append(dEl, av, nc, cnt, lamp, ...drawer('o:' + k, u, [lblS, stars, nb, lblO, x]));
+      const crosses = document.createElement('span'); crosses.className = 'crosses';
+      [1].forEach(n => {
+        const c = document.createElement('button'); c.textContent = '✕';
+        c.className = (u.cross || 0) >= n ? 'on' : ''; c.title = 'بردن به پایین لیست؛ دوباره بزن تا برگردد';
+        c.addEventListener('click', () => { if (u.cross) delete u.cross; else u.cross = n; saveOrg(); renderOrg(); });
+        crosses.appendChild(c);
+      });
+      if (u.cross) row.classList.add('crossed');
+      row.append(dEl, av, nc, cnt, lamp, ...drawer('o:' + k, u, [lblS, stars, crosses, nb, lblO, x]));
       el.appendChild(row);
     });
   });
@@ -1464,7 +1483,7 @@ function load() {
     }
     ensureSPeriod();
     ensurePeriod();
-    syncOrganic();
+    moveFromS(); syncOrganic();
     ensureOrder();
     renderAll();
     $('autoSessToggle').checked = settings.autoSess !== false;
@@ -2348,7 +2367,7 @@ function drawer(id, u, items) {
   d.dataset.id = id; d.append(...items);
   const b = document.createElement('button'); b.className = 'drwb';
   const n = starsOf(u).filter(Boolean).length;
-  b.textContent = (u.smart ? 'S ' : '') + (n ? '★' + n + ' ' : '') + '⋮';
+  b.textContent = (u.smart ? 'S ' : '') + (n ? '★' + n + ' ' : '') + (u.cross ? '✕ ' : '') + '⋮';
   b.title = 'منوی این کاربر';
   b.addEventListener('click', () => {
     openDrw = openDrw === id ? '' : id;

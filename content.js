@@ -112,7 +112,7 @@
     busy = true;
     const org = sessionId === '__org';
     const metaKey = `xs_${sessionId}_meta`, seenKey = `xs_${sessionId}_seen`;
-    const keys = ['xec_org_meta', 'xec_org_in', 'xec_org_cids'].concat(org ? [] : [metaKey, seenKey]);
+    const keys = ['xec_org_meta', 'xec_org_in', 'xec_org_cids', 'xec_s_meta'].concat(org ? [] : [metaKey, seenKey]);
     try {
       chrome.storage.local.get(keys, r => {
         if (!scanning) { busy = false; return; } // بعد از توقف چیزی ذخیره نمی‌شود
@@ -141,7 +141,8 @@
               if (it.ad && !cur.ad) { cur.ad = true; chS = true; }
             }
           }
-          if (om.users && om.users[k] && !it.ad) {
+          // کاربران پوشه S هم ثبت می‌شوند تا بعد از کامنت دادن به ارگانیک منتقل شوند
+          if (!it.ad && ((om.users && om.users[k]) || (!it.why && r.xec_s_meta && r.xec_s_meta.users && r.xec_s_meta.users[k]))) {
             inb[k] = inb[k] || {};
             if (!inb[k][targetId]) { inb[k][targetId] = isFinite(it.ts) ? it.ts : Date.now(); chI = true; }
             if (it.cid) {
@@ -717,6 +718,7 @@
         <div class="cmp">
           <div class="labrow"><button class="lang" title="تغییر ورودی فارسی / انگلیسی (Ctrl+Space)">FA</button><button class="mic" title="تایپ صوتی فارسی (صدا برای تبدیل به متن به سرویس تشخیص گفتار گوگل می‌رود)">🎤</button><span class="hintkeys">Ctrl+Space = فارسی/انگلیسی · Enter = ترجمه و جایگذاری · Esc = بستن</span></div>
           <textarea placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
+          <div class="labrow"><span class="hintkeys" style="flex:none">لحن:</span><select class="mode tone"><option value="">عادی</option><option value="funny">😄 شوخی</option><option value="friendly">🤝 دوستانه</option><option value="support">👏 تشویقی</option><option value="sarcasm">😏 طعنه‌ی ملایم</option><option value="curious">🤔 کنجکاو (با سؤال)</option><option value="excited">🔥 هیجانی</option><option value="formal">🎩 محترمانه</option><option value="crypto">💎 کریپتویی</option><option value="short">✂️ خیلی کوتاه</option></select></div>
           <div class="labrow"><span class="hintkeys" style="flex:none">حالت جایگذاری:</span><select class="mode"><option value="full">کل متن در کادر ریپلای گذاشته شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
           <div style="display:flex;gap:18px"><label class="opt" title="روشن: بالن فقط از روی کلیدهای کیبورد حرف‌ها را خاموش می‌کند و کادر ریپلای را نمی‌خواند."><input type="checkbox" class="kb"><span>شمارش حروف از کیبورد</span></label></div>
@@ -817,12 +819,14 @@
       };
 
       // ---- حالت جایگذاری (یک انتخابگر به‌جای چند تیک) ----
-      const modeSel = $q('.mode'), omitN = $q('.omitN'), omEl = $q('.om');
+      const toneSel = $q('.tone'), modeSel = $q('.mode:not(.tone)'), omitN = $q('.omitN'), omEl = $q('.om');
       const omitCount = () => Math.min(5, Math.max(1, parseInt(omitN.value, 10) || OMIT_WORDS));
       const syncMode = () => { omitN.style.display = modeSel.value === 'fixed' ? '' : 'none'; };
       syncMode();
+      toneSel.addEventListener('change', () => saveSetting({ tone: toneSel.value }));
       getStore('xec_settings').then(r => {
         const s0 = r.xec_settings || {};
+        toneSel.value = s0.tone || '';
         modeSel.value = s0.writeSelf ? 'write' : s0.omitRandom ? 'random' : s0.omitLast ? 'fixed' : 'full';
         omitN.value = Math.min(5, Math.max(1, parseInt(s0.omitCount, 10) || OMIT_WORDS));
         syncMode();

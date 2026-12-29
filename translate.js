@@ -181,6 +181,7 @@
     if (fromSlot) await openTip({ head: '', tail: en, mode: 'full' });
     msg(ok ? (fromSlot ? 'متن ذخیره‌شده کپی شد (چیزی به Gemini فرستاده نشد)؛ داخل کادر ریپلای X ‌Ctrl+V بزن.' : 'متن کپی شد؛ داخل کادر ریپلای X ‌Ctrl+V بزن.') : 'کپی خودکار ممکن نشد؛ متن بالا را دستی کپی کن.', ok ? '#7ee787' : '#ff8a8a');
   }
+  $('tone').addEventListener('change', () => saveSetting({ tone: $('tone').value }));
   $('go').onclick = async () => {
     const txt = fa.value.trim();
     if (!txt) { msg('اول ریپلایت را بنویس.'); return; }
@@ -196,6 +197,7 @@
   $('fp').onclick = () => { setFd(fd + 1); saveSetting({ winFont: fd }); };
   getSettings().then(s => {
     setFd(typeof s.winFont === 'number' ? s.winFont : 0);
+    $('tone').value = s.tone || '';
     $('mode').value = s.writeSelf ? 'write' : s.omitRandom ? 'random' : s.omitLast ? 'fixed' : 'full';
     $('omitN').value = Math.min(5, Math.max(1, parseInt(s.omitCount, 10) || OMIT_DEFAULT)); syncMode();
     const sl = Array.isArray(s.slots) ? s.slots : [];
