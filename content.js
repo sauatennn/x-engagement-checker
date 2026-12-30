@@ -562,7 +562,7 @@
     } else window.__xecTipTrack = () => {};
     const bt = $t('.bt'), fullEn = (mode === 'omit' && head ? head.trim() + ' ' : '') + tx;
     bt.textContent = 'معنی: ...';
-    chrome.runtime.sendMessage({ type: 'xec_backfa', en: fullEn }, x => { void chrome.runtime.lastError; bt.textContent = x && x.fa ? 'معنی: ' + x.fa : 'معنی دریافت نشد' + (x && x.error ? ': ' + x.error : ''); });
+    chrome.runtime.sendMessage({ type: 'xec_backfa', en: fullEn }, x => { void chrome.runtime.lastError; if (x && x.off) { bt.style.display = 'none'; return; } bt.textContent = x && x.fa ? 'معنی: ' + x.fa : 'معنی دریافت نشد' + (x && x.error ? ': ' + x.error : ''); });
     let fd = 0;
     const setFd = v => { fd = Math.min(12, Math.max(-6, v)); body.style.setProperty('--fd', fd + 'px'); };
     $t('.fm').onclick = () => { setFd(fd - 2); saveSetting({ tipFont: fd }); };

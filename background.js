@@ -258,6 +258,7 @@ async function callGemini({ key, model, rules, tweet }) {
 
 // کارهای کوتاه: خلاصه فارسی تویت، ترجمه فارسی کامنت، و تبدیل متن فارسی من به انگلیسیِ اصلاح‌شده
 const TASKS = {
+  ideas: 'The user wants to reply to the given post on X. Suggest {N} different short replies IN PERSIAN that a real person could write: relevant to this post, natural and specific, not generic praise. Do not invent facts about the user. Respond ONLY with a JSON object {"fa": string} where the string holds the {N} replies, one per line, without numbering.',
   summary: 'You summarize a post for a Persian reader. Respond ONLY with a JSON object {"fa": string}. fa = a Persian summary in at most 5 short lines (separate the lines with a newline) that covers the key points of the post: the main claim, important facts, numbers, names and the conclusion. Do not add hashtags or your own opinion.',
   translate: 'Translate the given comment into natural Persian. Respond ONLY with a JSON object {"fa": string}.',
   polish: 'The user wrote a short reply in Persian. Translate its MEANING into natural, casual English, the way a native speaker would write it as a reply on X (Twitter). Accuracy of meaning comes first: keep who does what, negations, and cause and effect exactly. If a post is given as context, read and understand it BEFORE translating: the reply is about that post, so when a Persian word is ambiguous, misspelled, a transliterated name or term, or refers to something unstated, choose the meaning and the English wording that fit the post (use the exact names and terms from the post). Never add claims or opinions from the post that the user did not write. The Persian may contain typing mistakes or missing spaces; read it as the most likely intended words. Do not translate word for word and do not copy Persian sentence structure: choose the phrasing and prepositions a native speaker would really use (for example say trade on a phone, not trade with a phone). Keep the user\'s meaning, tone, level of casualness and length; do not add, remove or invent ideas, greetings or extra sentences. Fix grammar and spelling, and make sure the result reads as correct English. Write in lowercase letters, with one exception: the pronoun I and its contractions (I, I\'m, I\'ll, I\'ve, I\'d) must always be capitalized. Punctuation is allowed: keep the punctuation marks, emojis, hashtags and symbols the user wrote (convert Persian punctuation to its English equivalent, for example the Persian comma, question mark and semicolon), and use apostrophes in contractions where English needs them (for example dont becomes don\'t). Do not add punctuation, exclamation marks or emojis the user did not write. Addressing the other person: if the user wrote a name or an explicit term of address (for example a name, brother, sister, sir, madam, lady, dear, my dear), keep it faithfully and do NOT replace it with friend. Only when the user addresses the other person in a generic way without any name or gendered term (for example the Persian words for friend or buddy) write the full word friend. Never use the abbreviation fr. Do not add any address the user did not write. For a third person whose gender is unknown use they. Respond ONLY with a JSON object {"en": string}.'
@@ -279,15 +280,19 @@ async function geminiTask({ key, model, kind, text, context }) {
   if (!key) return { error: 'کلید Gemini وارد نشده است.' };
   let sys = TASKS[kind];
   if (!sys) return { error: 'نوع کار نامعتبر است.' };
+  if (kind === 'ideas') {
+    const n = ((await chrome.storage.local.get('xec_settings')).xec_settings || {}).ideaN;
+    sys = sys.replace(/\{N\}/g, String(Math.min(5, Math.max(1, n || 1))));
+  }
   let tone = '';
-  if (kind === 'polish') tone = TONES[((await chrome.storage.local.get('xec_settings')).xec_settings || {}).tone] || '';
-  if (tone) sys += `\n\nREQUESTED TONE for the English reply: ${tone}. The tone changes only the wording and style. Keep the meaning and every claim of the Persian reply; do not invent facts.`;
+  if (kind === 'polish' || kind === 'ideas') tone = TONES[((await chrome.storage.local.get('xec_settings')).xec_settings || {}).tone] || '';
+  if (tone) sys += `\n\nREQUESTED TONE for the reply: ${tone}. The tone changes only the wording and style. Keep the meaning and every claim of the Persian reply; do not invent facts.`;
   const body = {
     systemInstruction: { parts: [{ text: sys }] },
     contents: [{ role: 'user', parts: [{ text: kind === 'polish' && context ? `POST BEING REPLIED TO (context only, never translate or copy it):\n${String(context).slice(0, 2000)}\n\nMY PERSIAN REPLY (translate only this):\n${text}` : String(text || '') }] }],
-    generationConfig: { temperature: kind === 'polish' ? (tone ? 0.6 : 0.1) : 0.3, responseMimeType: 'application/json' }
+    generationConfig: { temperature: kind === 'ideas' ? 0.9 : kind === 'polish' ? (tone ? 0.6 : 0.1) : 0.3, responseMimeType: 'application/json' }
   };
-  return withModels(key, model, body, j => (j.fa || j.en) ? { fa: String(j.fa || '').trim(), en: kind === 'polish' ? cleanPlain(String(j.en || '').trim()) : String(j.en || '').trim() } : null);
+  return withModels(key, model, body, j => (j.fa || j.en) ? { fa: (Array.isArray(j.fa) ? j.fa.join('\n') : String(j.fa || '')).trim(), en: kind === 'polish' ? cleanPlain(String(j.en || '').trim()) : String(j.en || '').trim() } : null);
 }
 
 async function listModels(key) {
@@ -303,6 +308,7 @@ async function listModels(key) {
 
 // برگردان فارسیِ ریپلای انگلیسی (برای مقایسه با متن خودم)؛ نتیجه نگه داشته می‌شود تا دوباره درخواست نشود
 async function backFa(en) {
+  if (((await chrome.storage.local.get('xec_settings')).xec_settings || {}).btOn === false) return { off: true }; // تیک «معنی ترجمه» خاموش
   const st = await chrome.storage.local.get(['xec_gemini', 'xec_bt']);
   const cache = Array.isArray(st.xec_bt) ? st.xec_bt : [];
   const hit = cache.find(x => x.en === en);

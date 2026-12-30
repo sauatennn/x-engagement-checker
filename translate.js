@@ -91,7 +91,34 @@
   };
 
   // ---------- ترجمه / خلاصه‌ی متن تویت ----------
+  // ---------- ایده‌ی کامنت: سه پیشنهاد فارسی؛ فقط وقتی تیک روشن است از Gemini پرسیده می‌شود ----------
+  let ideaFor = '', ideaSeq = 0;
+  const ideaCount = () => Math.min(5, Math.max(1, parseInt($('ideaN').value, 10) || 1));
+  const clearIdeas = () => { ideaFor = ''; ideaSeq++; $('ideas').textContent = ''; };
+  async function ideas() {
+    const text = $('src').value.trim().slice(0, 1500);
+    if (!$('ideaOn').checked || !text) { clearIdeas(); return; }
+    if (text === ideaFor) return; // برای همین متن قبلاً گرفته شده
+    ideaFor = text;
+    const seq = ++ideaSeq, box = $('ideas');
+    box.textContent = 'در حال گرفتن ایده...';
+    const res = await askTask('ideas', text);
+    if (seq !== ideaSeq) return;
+    box.textContent = '';
+    if (res.error || !res.fa) { ideaFor = ''; box.textContent = 'ایده دریافت نشد: ' + (res.error || 'پاسخ خالی بود'); return; }
+    res.fa.split('\n').map(l => l.replace(/^\s*[-•\d۰-۹.)]+\s*/, '').trim()).filter(Boolean).slice(0, ideaCount()).forEach(line => {
+      const b = document.createElement('button'); b.textContent = line; b.style.cssText = 'text-align:right;white-space:normal';
+      b.title = 'بگذار در کادر ریپلای من';
+      b.onclick = () => { fa.value = line; fa.focus(); };
+      box.append(b);
+    });
+  }
+  $('ideaN').addEventListener('change', () => { $('ideaN').value = ideaCount(); saveSetting({ ideaN: ideaCount() }); clearIdeas(); ideas(); });
+  $('btOn').addEventListener('change', () => saveSetting({ btOn: $('btOn').checked }));
+  $('ideaOn').addEventListener('change', () => { saveSetting({ ideaOn: $('ideaOn').checked }); clearIdeas(); ideas(); });
+
   async function run(kind) {
+    ideas();
     const text = $('src').value.trim();
     if (!text) { $('out').textContent = ''; $('outLab').textContent = 'اول متن تویت را بچسبان یا روی X انتخاب و راست‌کلیک کن.'; return; }
     $('outLab').textContent = kind === 'summary' ? 'خلاصه' : 'ترجمه'; $('out').textContent = 'در حال دریافت از Gemini...';
@@ -102,7 +129,7 @@
   const auto = () => run(isShort($('src').value) ? 'translate' : 'summary'); // کمتر از ۳ خط (۱۱۰ کاراکتر): فقط ترجمه
   $('doTr').onclick = () => run('translate');
   $('doSum').onclick = () => run('summary');
-  $('clr').onclick = () => { $('src').value = ''; $('out').textContent = ''; $('outLab').textContent = '';
+  $('clr').onclick = () => { clearIdeas(); $('src').value = ''; $('out').textContent = ''; $('outLab').textContent = '';
     // ریپلای من و ترجمه‌ی آن هم پاک شود تا برای کار بعدی آماده باشد (۱۰ جای ذخیره دست‌نخورده می‌مانند)
     if (listening && rec) { rec.onresult = null; rec.abort(); }
     fa.value = ''; $('en').textContent = ''; msg(''); lastTr = null; $('src').focus(); };
@@ -198,6 +225,7 @@
   getSettings().then(s => {
     setFd(typeof s.winFont === 'number' ? s.winFont : 0);
     $('tone').value = s.tone || '';
+    $('ideaOn').checked = !!s.ideaOn; $('ideaN').value = s.ideaN || 1; $('btOn').checked = s.btOn !== false; ideas();
     $('mode').value = s.writeSelf ? 'write' : s.omitRandom ? 'random' : s.omitLast ? 'fixed' : 'full';
     $('omitN').value = Math.min(5, Math.max(1, parseInt(s.omitCount, 10) || OMIT_DEFAULT)); syncMode();
     const sl = Array.isArray(s.slots) ? s.slots : [];

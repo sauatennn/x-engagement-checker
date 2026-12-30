@@ -14,6 +14,8 @@
     chrome.runtime.sendMessage({ type: 'xec_backfa', en: full }, x => {
       void chrome.runtime.lastError;
       if (btEn !== full) return;
+      $('bt').style.display = x && x.off ? 'none' : '';
+      if (x && x.off) return;
       $('bt').textContent = x && x.fa ? 'معنی: ' + x.fa : 'معنی دریافت نشد' + (x && x.error ? ': ' + x.error : '');
     });
   }
@@ -104,6 +106,10 @@
     const s = r.xec_settings || {};
     setFd(typeof s.tipFont === 'number' ? s.tipFont : 0);
     tip = r.xec_tip || null; setKb(!!s.kbMode); backFa();
+  });
+  chrome.storage.onChanged.addListener(ch => { // تغییر تیک «معنی ترجمه» همان لحظه اعمال شود
+    const c = ch.xec_settings;
+    if (c && ((c.oldValue || {}).btOn !== false) !== ((c.newValue || {}).btOn !== false)) { btEn = ''; backFa(); }
   });
   chrome.storage.onChanged.addListener(ch => { if (ch.xec_settings) { const v = !!(ch.xec_settings.newValue || {}).kbMode; if (v !== kbMode) setKb(v); } if (ch.xec_tip) { tip = ch.xec_tip.newValue || null; render(); backFa(); } });
   xecRememberBounds('P');
