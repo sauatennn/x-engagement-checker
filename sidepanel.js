@@ -27,6 +27,7 @@ const defS = () => ({ me: '', users: {}, order: [], report: [], periodStart: 0, 
 let sMeta = defS();   // پوشه S: محیط کاملاً جدا از بقیه پوشه‌ها
 let sQuery = '';
 const saveS = () => chrome.storage.local.set({ xec_s_meta: sMeta });
+let oFirst = {}; // ارگانیک: ساعت معمول فعالیت هر کاربر
 let orgQuery = ''; // عبارت جستجو در لیست ارگانیک
 let orgFilter = { lamp: '', type: '', last: '' }; // فیلترهای لیست ارگانیک
 let bk = {}; // وضعیت پشتیبان‌گیری (xec_backup)
@@ -220,11 +221,19 @@ function followsOf(k) {
 // ترتیب ساده: ۱) ویژه (S و ستاره)  ۲) معمولی  ۳) پایین (چراغ قرمز یا ضربدر)  ۴) خاموش
 // داخل هر طبقه: «او» بیشتر، بالاتر (برابر: قدیمی‌تر)
 const downOf = k => orgMeta.users[k].cross || followsOf(k) === false ? 1 : 0; // فالورم نیست: حتی با ستاره پایین
+const minOfDay = ts => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
+// با تیک «ساعت فعالیت»: ۰) شروع فعالیتش در N دقیقه‌ی پیش از الان است  ۱) بقیه  ۲) ساعت ثبت نشده
+function timeRank(k) {
+  if (!orgMeta.byTime) return 0;
+  const t = oFirst[k];
+  if (!t || !t.ts) return 2;
+  return (minOfDay(Date.now()) - minOfDay(t.ts) + 1440) % 1440 <= (orgMeta.timeWin || 60) ? 0 : 1;
+}
 function sortedOrgKeys() {
   const their = {};
   Object.keys(orgMeta.users).forEach(k => { their[k] = periodTheir(k); });
   return Object.keys(their).sort((a, b) =>
-    isOff(a) - isOff(b) || downOf(a) - downOf(b) || tierOf(a) - tierOf(b) || their[b] - their[a] ||
+    isOff(a) - isOff(b) || downOf(a) - downOf(b) || timeRank(a) - timeRank(b) || tierOf(a) - tierOf(b) || their[b] - their[a] ||
     (orgMeta.users[a].added || 0) - (orgMeta.users[b].added || 0) ||
     orgMeta.users[a].name.toLowerCase().localeCompare(orgMeta.users[b].name.toLowerCase()));
 }
@@ -777,6 +786,13 @@ function renderOrg() {
         crosses.appendChild(c);
       });
       if (u.cross) row.classList.add('crossed');
+      const ot = oFirst[k];
+      if (ot && ot.ts) {
+        const tm = document.createElement('div'); tm.className = 'otime' + (orgMeta.byTime && timeRank(k) === 0 ? ' now' : '');
+        tm.textContent = '🕒 ' + new Date(ot.ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        tm.title = 'اولین توییتش در روزی که بررسی شد (به ساعت سیستم تو)';
+        nc.appendChild(tm);
+      }
       row.append(dEl, av, nc, cnt, lamp, ...drawer('o:' + k, u, [lblS, stars, crosses, nb, lblO, x]));
       el.appendChild(row);
     });
@@ -1440,6 +1456,8 @@ function load() {
     avatars = all.xec_avatars || {};
     statsMap = all.xec_stats || {};
     firstMap = all.xec_s_first || {};
+    oFirst = all.xec_o_first || {};
+    $('orgByTime').checked = !!orgMeta.byTime; $('orgTimeWin').value = String(orgMeta.timeWin || 60);
     settings = Object.assign({ showBar: true, assist: true, autoSess: true }, all.xec_settings || {});
     if (settings.autoSess !== false && !settings.autoSessSince) { settings.autoSessSince = Date.now(); chrome.storage.local.set({ xec_settings: settings }); } // فقط تویت‌هایی که از این لحظه به بعد زده می‌شوند
     typingTs = (all.xec_typing || {}).ts || 0;
@@ -1568,6 +1586,16 @@ $('gemTest').onclick = () => {
 // ---------- ارگانیک: رویدادها ----------
 $('barToggle').addEventListener('change', e => { settings.showBar = e.target.checked; chrome.storage.local.set({ xec_settings: settings }); });
 $('assistToggle').addEventListener('change', e => { settings.assist = e.target.checked; chrome.storage.local.set({ xec_settings: settings }); });
+let shownOrder = '';
+const applyTimeSort = () => { orgMeta.byTime = $('orgByTime').checked; orgMeta.timeWin = +$('orgTimeWin').value; saveOrg(); renderOrg(); shownOrder = sortedOrgKeys().join(); };
+$('orgByTime').addEventListener('change', applyTimeSort);
+$('orgTimeWin').addEventListener('change', applyTimeSort);
+// ساعت که جلو می‌رود، فقط اگر ترتیب عوض شده باشد لیست دوباره ساخته می‌شود
+setInterval(() => {
+  if (document.hidden || ui.tab !== 'org' || !orgMeta.byTime) return;
+  const now = sortedOrgKeys().join();
+  if (now !== shownOrder) { shownOrder = now; renderOrg(); }
+}, 60000);
 $('orgSearch').addEventListener('input', e => { orgQuery = e.target.value.trim().replace(/^@/, '').toLowerCase(); renderOrg(); });
 $('orgMe').addEventListener('change', e => {
   if (creditCheck(e.target.value)) { e.target.value = orgMeta.me ? '@' + orgMeta.me : ''; return; }

@@ -132,7 +132,7 @@
   $('clr').onclick = () => { clearIdeas(); $('src').value = ''; $('out').textContent = ''; $('outLab').textContent = '';
     // ریپلای من و ترجمه‌ی آن هم پاک شود تا برای کار بعدی آماده باشد (۱۰ جای ذخیره دست‌نخورده می‌مانند)
     if (listening && rec) { rec.onresult = null; rec.abort(); }
-    fa.value = ''; $('en').textContent = ''; msg(''); lastTr = null; $('src').focus(); };
+    fa.value = ''; $('en').textContent = ''; $('risk').textContent = ''; msg(''); lastTr = null; $('src').focus(); };
   $('paste').onclick = async () => {
     try { const t = await navigator.clipboard.readText(); if (t) { $('src').value = t; auto(); } else msg('کلیپ‌بورد خالی است.'); }
     catch (e) { msg('اجازه‌ی خواندن کلیپ‌بورد داده نشد؛ متن را با Ctrl+V داخل کادر بگذار.'); $('src').focus(); }
@@ -190,7 +190,7 @@
     const wordsN = String(en || '').trim().split(/\s+/).filter(Boolean).length;
     const nOmit = mode === 'random' ? pickRandomOmit(wordsN) : omitCount();
     const split = (mode === 'fixed' || mode === 'random') && nOmit > 0 ? splitLastWords(en, nOmit) : null;
-    const enEl = $('en'); enEl.textContent = '';
+    const enEl = $('en'); enEl.textContent = ''; $('risk').textContent = '';
     if (split) { enEl.append(document.createTextNode(split.head + ' ')); const hl = document.createElement('span'); hl.className = 'hl'; hl.textContent = split.tail; enEl.append(hl); }
     else enEl.textContent = en;
     if (mode === 'write') {
@@ -209,13 +209,39 @@
     msg(ok ? (fromSlot ? 'متن ذخیره‌شده کپی شد (چیزی به Gemini فرستاده نشد)؛ داخل کادر ریپلای X ‌Ctrl+V بزن.' : 'متن کپی شد؛ داخل کادر ریپلای X ‌Ctrl+V بزن.') : 'کپی خودکار ممکن نشد؛ متن بالا را دستی کپی کن.', ok ? '#7ee787' : '#ff8a8a');
   }
   $('tone').addEventListener('change', () => saveSetting({ tone: $('tone').value }));
+  // متن‌هایی که نباید شبیهشان نوشته شود (ذخیره می‌ماند؛ دکمه‌ی «پاک» به آن دست نمی‌زند)
+  chrome.storage.local.get('xec_avoid', r => { $('avoid').value = r.xec_avoid || ''; });
+  // کشو باز یا بسته بودنش یادش می‌ماند
+  chrome.storage.local.get('xec_avoid_open', r => { $('avoidBox').open = !!r.xec_avoid_open; });
+  $('avoidBox').addEventListener('toggle', () => chrome.storage.local.set({ xec_avoid_open: $('avoidBox').open }));
+  $('avoid').addEventListener('input', () => chrome.storage.local.set({ xec_avoid: $('avoid').value }));
+  // ضریب سخت‌گیری (۱ تا ۵): درصد خام در آن ضرب می‌شود
+  const strictness = () => Math.min(5, Math.max(1, parseFloat($('avoidX').value) || 1.5));
+  let rawRisk = null;
+  chrome.storage.local.get('xec_avoid_x', r => { $('avoidX').value = r.xec_avoid_x || 1.5; });
+  $('avoidX').addEventListener('change', () => {
+    $('avoidX').value = strictness(); chrome.storage.local.set({ xec_avoid_x: strictness() });
+    if ($('risk').textContent) showRisk(rawRisk);
+  });
+  function showRisk(raw) {
+    const el = $('risk');
+    rawRisk = raw;
+    const n = typeof raw === 'number' ? Math.min(100, Math.round(raw * strictness())) : null;
+    if (typeof n !== 'number') { el.textContent = ''; return; }
+    el.style.color = n > 65 ? '#ff8a8a' : n > 35 ? '#ffd866' : '#7ee787';
+    el.textContent = `شباهت الگوی نوشتاری به لیست تو: ${n}٪ — ` + (n > 65 ? 'خیلی شبیه است؛ عوضش کن' : n > 35 ? 'کمی شبیه است' : 'شبیه نیست');
+    el.title = 'تخمین شباهت قالب نوشتن به متن‌های کادر بالا است، نه اینکه X آن را اسپم می‌کند یا نه';
+  }
+
   $('go').onclick = async () => {
+    showRisk();
     const txt = fa.value.trim();
     if (!txt) { msg('اول ریپلایت را بنویس.'); return; }
     msg($('src').value.trim() ? 'در حال ترجمه با توجه به متن تویت...' : 'متن تویت خالی است؛ ترجمه بدون آن انجام می‌شود...', '#aab8c2');
     const res = await askTask('polish', txt, $('src').value.trim());
     if (res.error || !res.en) { msg('خطا: ' + (res.error || 'پاسخ خالی بود'), '#ff8a8a'); return; }
     await present(txt, res.en, false);
+    showRisk(res.risk);
   };
 
   // ---------- اندازه‌ی نوشته، تنظیمات و شروع ----------

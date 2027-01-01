@@ -114,6 +114,8 @@
   .orow .fdot{flex:none;width:10px;height:10px;border-radius:50%;background:#22c55e;box-shadow:0 0 6px #22c55e;cursor:default}
   .orow label.offl{font-size:13px;cursor:pointer}
   .orow{position:relative}
+  .otime{font-size:10px;color:#8899a6;direction:ltr;text-align:left}
+  .otime.now{color:#17bf63;font-weight:bold}
   .orow.crossed{border-color:#e0245e;background:#2a141b}
   .orow .crosses{display:inline-flex;gap:2px;flex:none}
   .orow .crosses button{padding:0 3px;font-size:10px;line-height:14px;background:transparent;color:#66757f}
@@ -426,6 +428,10 @@
         <select id="fLamp" class="fs"><option value="">چراغ: همه</option><option value="l2">سبز (فالو دارد)</option><option value="l0">قرمز (فالو ندارد)</option><option value="lu">خاکستری (بررسی نشده)</option></select>
         <select id="fType" class="fs"><option value="">نوع: همه</option><option value="smart">اسمارت</option><option value="star">ستاره‌دار</option><option value="nostar">بدون ستاره</option></select>
         <select id="fLast" class="fs"><option value="">آخرین کامنت او: همه</option><option value="7">تا ۷ روز پیش</option><option value="14">تا ۱۴ روز پیش</option><option value="30">تا ۳۰ روز پیش</option><option value="old">بیش از ۳۰ روز یا هیچ</option></select>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="orgByTime">🕒 مرتب‌سازی با ساعت فعالیت</label>
+        <select id="orgTimeWin"><option value="30">نیم ساعت قبلِ من</option><option value="60" selected>۱ ساعت قبلِ من</option><option value="120">۲ ساعت قبلِ من</option><option value="180">۳ ساعت قبلِ من</option></select>
       </div>
       <div class="list" id="orgList" style="max-height:800px;margin-top:6px"></div>
       <div class="stats" id="orgCounter" style="color:#e7e9ea;font-size:13px;border-top:1px solid #38444d;padding-top:6px"></div>

@@ -718,7 +718,7 @@
         <div class="cmp">
           <div class="labrow"><button class="lang" title="تغییر ورودی فارسی / انگلیسی (Ctrl+Space)">FA</button><button class="mic" title="تایپ صوتی فارسی (صدا برای تبدیل به متن به سرویس تشخیص گفتار گوگل می‌رود)">🎤</button><span class="hintkeys">Ctrl+Space = فارسی/انگلیسی · Enter = ترجمه و جایگذاری · Esc = بستن</span></div>
           <textarea placeholder="ریپلایت را به فارسی بنویس (با هر زبان کیبورد، فارسی تایپ می‌شود)..."></textarea>
-          <div class="labrow"><span class="hintkeys" style="flex:none">لحن:</span><select class="mode tone"><option value="">عادی</option><option value="funny">😄 شوخی</option><option value="friendly">🤝 دوستانه</option><option value="support">👏 تشویقی</option><option value="sarcasm">😏 طعنه‌ی ملایم</option><option value="curious">🤔 کنجکاو (با سؤال)</option><option value="excited">🔥 هیجانی</option><option value="formal">🎩 محترمانه</option><option value="crypto">💎 کریپتویی</option><option value="short">✂️ خیلی کوتاه</option></select></div>
+          <div class="labrow"><span class="hintkeys" style="flex:none">لحن:</span><select class="mode tone"><option value="">عادی</option><option value="plain">✍️ ساده و دست‌نویس</option><option value="funny">😄 شوخی</option><option value="friendly">🤝 دوستانه</option><option value="support">👏 تشویقی</option><option value="sarcasm">😏 طعنه‌ی ملایم</option><option value="curious">🤔 کنجکاو (با سؤال)</option><option value="excited">🔥 هیجانی</option><option value="formal">🎩 محترمانه</option><option value="crypto">💎 کریپتویی</option><option value="short">✂️ خیلی کوتاه</option></select></div>
           <div class="labrow"><span class="hintkeys" style="flex:none">حالت جایگذاری:</span><select class="mode"><option value="full">کل متن در کادر ریپلای گذاشته شود</option><option value="fixed">کلمه‌ی آخر را خودم دستی وارد می‌کنم</option><option value="random">رندم ۳ تا ۶ کلمه جا انداخته می‌شود</option><option value="write">کامنت خودت بنویس</option></select><input type="number" class="omitN" min="1" max="5" value="3" title="تعداد کلمه‌ی آخر (۱ تا ۵)"></div>
           <button class="go">ترجمه و جایگذاری در کادر ریپلای</button>
           <div style="display:flex;gap:18px"><label class="opt" title="روشن: بالن فقط از روی کلیدهای کیبورد حرف‌ها را خاموش می‌کند و کادر ریپلای را نمی‌خواند."><input type="checkbox" class="kb"><span>شمارش حروف از کیبورد</span></label></div>
@@ -1186,6 +1186,21 @@
     const today = mine.filter(ts => ts >= start && ts < start + 864e5);
     return { n: mine.length, ts: today.length ? Math.min.apply(null, today) : 0 };
   }
+  // ارگانیک: ساعت اولین توییتِ روز، هفته‌ای یک بار تازه می‌شود (اگر امروز توییتی نبود، ساعت قبلی می‌ماند)
+  async function captureOrgTime(f) {
+    const k = f.user.toLowerCase();
+    const old = ((await getStore('xec_o_first')).xec_o_first || {})[k];
+    if (old && Date.now() - old.at < 7 * 864e5) return;
+    await waitFor(() => document.querySelector('article[data-testid="tweet"]'), 25000);
+    await sleep(1200);
+    let r = readFirstTweetToday(f.user);
+    if (r.n < 4) { await sleep(1800); r = readFirstTweetToday(f.user); }
+    if (!r.ts) return;
+    const map = (await getStore('xec_o_first')).xec_o_first || {};
+    map[k] = { ts: r.ts, at: Date.now() };
+    await setStore({ xec_o_first: map });
+  }
+
   async function captureFirstTweet(f) {
     const old = ((await getStore('xec_s_first')).xec_s_first || {})[f.user.toLowerCase()];
     if (old && old.ts) return; // ساعتی که یک بار خوانده شد برای همیشه ثابت می‌ماند
@@ -1214,7 +1229,7 @@
 
   async function flowProfile(f) {
     const statsP = ensureStats(f).catch(() => {}); // تا ۱۰ ثانیه در پس‌زمینه؛ هر عددی که بارگذاری شد ثبت می‌شود
-    const firstP = f.folder === 's' ? captureFirstTweet(f).catch(() => {}) : Promise.resolve(); // پوشه S: ساعت اولین توییتِ امروز
+    const firstP = f.folder === 's' ? captureFirstTweet(f).catch(() => {}) : captureOrgTime(f).catch(() => {}); // پوشه S: ساعت اولین توییتِ امروز
     if (f.folder === 's') captureAvatar(f.user, 10000, true, false).catch(() => {});
     if (f.checkFollow) { // پوشه S: قبل از هر کامنت چک می‌شود کاربر مرا دنبال می‌کند یا نه
       showBox({ title: 'در حال کار...', fa: `بررسی اینکه @${f.user} شما را دنبال می‌کند یا نه` });
